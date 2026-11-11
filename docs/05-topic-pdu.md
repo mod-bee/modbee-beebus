@@ -508,8 +508,9 @@ rather than against an unrounded request.
 ### When a publish is due
 
 On every `loop()`, the publisher examines a slice of its topics (32 per call,
-with a rotating cursor, so the whole map is swept every `topics / 32` calls) and
-asks, for each subscriber:
+with a rotating cursor; a topic nobody subscribes to is passed over without
+counting, so every subscribed topic is examined every `subscribed / 32` calls,
+however large the map) and asks, for each subscriber:
 
 1. Has this subscriber ever been sent anything? If not, it is owed a report
    **now**, whatever the deadband. A new subscriber gets the current value

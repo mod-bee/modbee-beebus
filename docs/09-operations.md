@@ -309,8 +309,12 @@ the Modbus matcher — which already carries three special cases of its own.
 Publishing gets its own path, because it happens continuously rather than on
 demand.
 
-On every `loop()` the node examines **32 local topics** with a rotating cursor,
-so the whole map is swept every `topicCount() / 32` calls. For each subscriber of
+On every `loop()` the node examines **32 local topics that someone listens to**
+(a subscriber or a buffer) with a rotating cursor, so every one of them is
+examined every `listened / 32` calls. A topic nobody subscribes to is passed over
+without counting; one call steps over at most `BEEBUS_TOPIC_WALK_PER_LOOP` (1024)
+topics in all. A PLC serving 2553 topics to a panel that subscribes to 536 sees
+a change go out within 0.85 s at one `loop()` per 50 ms. For each subscriber of
 each topic it asks whether a publish is due (deadband moved, interval elapsed,
 or never sent) and queues one if so.
 

@@ -28,9 +28,14 @@
 // 127 reads as stale.
 #define BEEBUS_TOPIC_BUFFER_MAX    127
 
-// Local topics examined per loop(). The cursor wraps, so the whole map is swept
-// every localCount() / this calls.
+// Local topics examined per loop(): those with a subscriber or a buffer (a
+// topic nobody listens to is passed over without counting). The cursor wraps,
+// so every listened-to topic is examined every listened / this calls.
 #define BEEBUS_TOPIC_SCAN_PER_LOOP 32
+
+// The most topics one loop() steps over, listened to or not: the bound on a
+// loop's work when few of a large map have subscribers.
+#define BEEBUS_TOPIC_WALK_PER_LOOP 1024
 
 #if BEEBUS_TOPIC_NAMES
 // Glob match: `*` is any run of characters, `?` exactly one. Topic names are

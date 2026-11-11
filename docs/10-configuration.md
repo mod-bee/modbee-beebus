@@ -345,6 +345,7 @@ agree.**
 | `BEEBUS_MAX_RX_BUFFER` / `TX_BUFFER` | 512 | `BeeBusTypes.h` |
 | `BEEBUS_MAX_RX_BYTES_PER_LOOP` | 1024 | `BeeBusTypes.h` |
 | `BEEBUS_TOPIC_SCAN_PER_LOOP` | 32 | `BeeBusTopicMap.h` |
+| `BEEBUS_TOPIC_WALK_PER_LOOP` | 1024 | `BeeBusTopicMap.h` |
 | `BEEBUS_TOPIC_FLUSH_PER_TURN` | 4 | `BeeBusTopicTypes.h` |
 | `BEEBUS_TOPIC_BUFFER_MAX` | 127 | `BeeBusTopicMap.h` |
 | `BEEBUS_TOPIC_LIST_PAGE_BYTES` | 200 | `BeeBusTopicTypes.h` |

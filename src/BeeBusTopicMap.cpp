@@ -768,20 +768,37 @@ void BeeBusTopicMap::scanDue(bb_time_t now) {
     _due.clear();
     if (_local.empty()) return;
 
+    // THE BUDGET COUNTS ONLY TOPICS SOMEONE LISTENS TO. A scalar topic with no
+    // subscriber and no buffer has nothing to be due for: it is brought up to
+    // date and passed over without spending the budget. Counting it made the
+    // sweep as long as the whole map -- a PLC serving 2553 topics to a panel
+    // subscribed to 536 of them saw a change up to 80 loops late, 4 s at a
+    // 50 ms scan. The walk is still bounded, so one loop never costs more than
+    // BEEBUS_TOPIC_WALK_PER_LOOP cheap checks.
     size_t examine = _local.size() < BEEBUS_TOPIC_SCAN_PER_LOOP
                          ? _local.size()
                          : (size_t)BEEBUS_TOPIC_SCAN_PER_LOOP;
-    while (examine-- > 0) {
+    size_t walk = _local.size() < BEEBUS_TOPIC_WALK_PER_LOOP
+                      ? _local.size()
+                      : (size_t)BEEBUS_TOPIC_WALK_PER_LOOP;
+    while (examine > 0 && walk-- > 0) {
         if (_scanCursor >= _local.size()) _scanCursor = 0;
         const uint16_t index = _scanCursor++;
 
         if (bb_topicTypeIsString(_local[index].last.type)) {
+            examine--;
             scanStringTopic(index, now);
             continue;
         }
 
         BeeBusLocalTopic& topic = _local[index];
         const BeeBusScalar current = bb_scalarLoad(topic.last.type, topic.var);
+
+        if (topic.subHead == BEEBUS_TOPIC_NONE && topic.bufferDepth == 0) {
+            topic.last = current;
+            continue;
+        }
+        examine--;
 
         if (topic.bufferDepth != 0) {
             // A buffered topic records every change into its ring and is
