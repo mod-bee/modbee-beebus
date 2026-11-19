@@ -42,7 +42,16 @@ void BeeBusProtocol::observeFrame(const BeeBusHeader& header) {
         // that genuinely slows down carries the bound up with it.
         const bool plausible = !_observedHop.isReady() ||
                                hop <= _observedHop.timeout(timingFloor()) * 4;
-        if (plausible && hop <= BEEBUS_TIMING_CEILING_MS) {
+
+        // A repeat closes the hop but is not timed (Karn's rule). The node only
+        // repeats a frame after waiting out its own token timeout, so the
+        // interval holds that timeout as well as the hop. Timed, every lost
+        // frame fed the hop estimate a sample of its own timeout, which is
+        // derived from the estimate: under steady loss the estimate climbed to
+        // seconds, solicitation windows grew with it, and the ring slowed to a
+        // turn every few seconds and stayed there long after the loss cleared.
+        const bool repeated = header.has(BEEBUS_HDR_REPEAT);
+        if (plausible && !repeated && hop <= BEEBUS_TIMING_CEILING_MS) {
             _observedHop.addSample(hop);
 
             // And against the peer it belongs to. Every frame reaches every

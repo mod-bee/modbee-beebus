@@ -292,6 +292,12 @@ arithmetic: a mean, plus a variance term, with the timeout set at the mean plus
 four times the observed spread. The variance term is what makes it fit a radio,
 whose collision avoidance gives a modest mean and a wide spread.
 
+A hop closed by a frame carrying `REPEAT` is not timed (Karn's rule again). A
+node repeats only after waiting out its own timeout, so that interval holds the
+timeout as well as the hop; timed, every lost frame would feed the estimate its
+own timeout, and under steady loss the estimate would climb until the ring
+turned once every few seconds.
+
 Two rotation estimates are kept, for two different jobs:
 
 - **Clean rotations** — any rotation that spanned a retry, a reclaim or a
