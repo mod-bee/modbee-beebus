@@ -89,18 +89,22 @@ BeeBusResult BeeBusOperations::addPendingOperation(const BeeBusPendingModbusOp& 
         // been applied, whatever its acknowledgement says. While it waits to be
         // retried it counts as on the wire: the new write queues behind it, as
         // behind one awaiting acknowledgement below, or a command could be
-        // lost and a value applied out of order.
+        // lost and a value applied out of order. Queues behind it, which is not
+        // the same as at the end: a write already waiting behind it is still
+        // the one to replace, or every change made while the first is retried
+        // queues a write of its own.
         if (bb_topicRequestNumbered(existingOp)) {
-            break;
+            continue;
         }
 
         if (!bb_opExpectsResponse(op)) {
             // A write awaiting acknowledgement is already on the wire. Rewriting
             // its payload now would leave the acknowledgement, when it arrives,
             // confirming a value that was never the one transmitted. Let the new
-            // write queue separately behind it instead.
+            // write queue separately behind it instead, replacing one already
+            // waiting there.
             if (existingOp.awaitingResponse) {
-                break;
+                continue;
             }
 
             if (existingOp.req.data == op.req.data && existingOp.wantsAck == op.wantsAck) {

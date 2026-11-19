@@ -178,7 +178,9 @@ Four cases, each for a reason:
   payload now would leave the acknowledgement, when it arrives, confirming a
   value that was never transmitted. The new write queues separately behind it.
   A topic write that has carried its request ID onto the wire counts as on the
-  wire while it waits to be retried, too: it may have been applied.
+  wire while it waits to be retried, too: it may have been applied. The write
+  waiting behind it is still superseded as usual, so however many changes are
+  made while the first is retried, one write waits behind it, not one each.
 - **Publishes and buffered samples never supersede.** Each carries its own
   sequence number, and collapsing two would leave a number on the wire that
   nothing was ever sent under — which the receiver would read as a gap.
