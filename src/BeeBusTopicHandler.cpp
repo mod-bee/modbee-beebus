@@ -55,15 +55,23 @@ uint8_t BeeBusTopicHandler::handleValue(const BeeBusTopicPdu& pdu, uint8_t srcNo
 
     // A streamed value the receiver already holds is a repair that crossed
     // its original, or a re-send after a lost acknowledgement: nothing new,
-    // so nothing is applied or raised a second time.
+    // so nothing is applied or raised a second time. It is still the owner's
+    // value, though, and a bind that lost it (the owner left this node's view
+    // and came back) is waiting for exactly this: without it, it would sit in
+    // Syncing until the owner's value next changed.
     if (streamed && index != BEEBUS_TOPIC_NONE &&
         (map.remoteAt(index).flags & BEEBUS_REMOTE_F_RECEIVED) != 0 &&
         pdu.value.type == map.remoteAt(index).type) {
         const BeeBusRemoteTopic& held = map.remoteAt(index);
+        bool same = false;
         if (bb_topicTypeIsString(held.type)) {
             const char* text = map.remoteString(index);
-            if (text && pdu.text == text) return BEEBUS_TOP_OK;
-        } else if (bb_scalarEqual(bb_scalarLoad(held.type, held.var), pdu.value)) {
+            same = text && pdu.text == text;
+        } else {
+            same = bb_scalarEqual(bb_scalarLoad(held.type, held.var), pdu.value);
+        }
+        if (same) {
+            _protocol.bindValueHeld(srcNodeID, pdu.topicID);
             return BEEBUS_TOP_OK;
         }
     }
@@ -362,6 +370,10 @@ uint8_t BeeBusTopicHandler::handleSuback(const BeeBusTopicPdu& pdu, uint8_t srcN
     // applied over it. Never counted as a gap: it is not a publish.
     if (apply && (!pdu.reliable || _protocol.acceptStream(srcNodeID, pdu.seq))) {
         _protocol.applyTopicValue(srcNodeID, index, pdu, pdu.reliable);
+    } else if (apply && (map.remoteAt(index).flags & BEEBUS_REMOTE_F_RECEIVED) != 0) {
+        // An answer older than a value already here: the value held is the
+        // owner's, newer than this one, and a bind waiting for one takes it.
+        _protocol.bindValueHeld(srcNodeID, pdu.topicID);
     }
 
     _protocol.getOperations().completeTopicOp(srcNodeID, pdu.topicID, BEEBUS_TOP_SUBSCRIBE,

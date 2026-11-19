@@ -187,6 +187,12 @@ void BeeBusProtocol::copyShadow(BeeBusBinding& bound) {
     bound.synced = loadBound(bound);
 }
 
+void BeeBusProtocol::bindValueHeld(uint8_t ownerID, uint16_t topicID) {
+    const BeeBusBinding* bound = binding(ownerID, topicID);
+    if (!bound || (bound->flags & BEEBUS_BIND_F_VALUE) != 0) return;
+    bindValueArrived(ownerID, topicID);
+}
+
 void BeeBusProtocol::bindValueArrived(uint8_t ownerID, uint16_t topicID) {
     BeeBusBinding* bound = binding(ownerID, topicID);
     if (!bound) return;

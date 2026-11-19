@@ -459,6 +459,10 @@ public:
 
     // A value of a bound topic was stored in its shadow.
     void bindValueArrived(uint8_t ownerID, uint16_t topicID);
+    // The owner's value is already held (a re-send equal to it): a bind still
+    // waiting for one takes it. A bind that has a value is left alone, so a
+    // change of the caller's not yet sent is never overwritten.
+    void bindValueHeld(uint8_t ownerID, uint16_t topicID);
 
     // Bytes held by the reliable layer's tables, for heapBytes().
     size_t streamHeapBytes() const;
