@@ -97,9 +97,11 @@ void BeeBusProtocol::peerRestarted(uint8_t nodeID) {
 
     if (BeeBusPeer* known = peer(nodeID, false)) {
         const uint16_t session = known->session;
+        const uint8_t txNext = known->txNext;
         *known = BeeBusPeer();
         known->node = nodeID;
         known->session = session;
+        bb_continueStream(*known, txNext);
     }
 
     for (size_t i = 0; i < _results.size();) {

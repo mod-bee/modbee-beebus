@@ -238,6 +238,7 @@ void BeeBusProtocol::dropAllPeers() {
         _peers[i] = BeeBusPeer();
         _peers[i].node = known.node;
         _peers[i].session = known.session;
+        bb_continueStream(_peers[i], known.txNext);
     }
     // Every writer numbers its requests to the new session afresh, so the
     // decisions held or remembered for the old numbering would answer the new

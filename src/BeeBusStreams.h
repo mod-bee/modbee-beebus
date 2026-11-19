@@ -57,6 +57,20 @@ struct BeeBusPeer {
 #define BEEBUS_PEER_ACK_DUE        0x04   // A STREAM_ACK is owed to it
 #define BEEBUS_PEER_RESULT_STARTED 0x10   // resultHigh means something
 
+// A reset of what is known of a peer (its restart, or ours) clears the window
+// and the receive record, but our count to it goes on from where it was. The
+// two ends do not reset at the same moment: a value of the old count may reach
+// a receiver that has just reset, and start its record there, before the sender
+// has learned of the reset. Restarting the count at 1 then made every later
+// value read as older than that one (discarded, while its acknowledgement said
+// all was well) until the count came round again. Counting on, either order
+// lines up, and a receiver measures a stream it has no record of from whatever
+// number arrives first.
+inline void bb_continueStream(BeeBusPeer& peer, uint8_t txNext) {
+    peer.txNext = txNext;
+    peer.txAcked = (uint8_t)(txNext - 1);
+}
+
 // RELIABLE values sent and not yet acknowledged.
 inline uint8_t bb_peerInFlight(const BeeBusPeer& peer) {
     return (uint8_t)(peer.txNext - 1 - peer.txAcked);

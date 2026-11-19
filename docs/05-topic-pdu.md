@@ -650,6 +650,12 @@ it knows under another value treats the node as restarted: its slots, both
 streams and its request window are dropped, the subscriptions held to it are
 re-issued, and binds to it go `SYNCING`. Sparkplug's `bdSeq` does the same job.
 
+Dropping a stream clears what was received and what waits to be acknowledged,
+but the sender's count goes on from where it was. The two ends never reset at
+the same moment, so a value numbered before the reset can reach a receiver that
+has just cleared its record and start the record there; a count restarted at 1
+would then read as older than that value until it came round again.
+
 ## Write results
 
 A write with `wantResult` (a REQUEST with the RESULT flag) is answered by the
