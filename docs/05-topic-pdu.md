@@ -544,6 +544,15 @@ A peer that restarts **before the ring noticed it leave** is told apart by its
 session (see [Sessions](#sessions)): its subscriptions are dropped and ours to
 it are re-issued, whether or not this node heard the ring's announcements.
 
+A peer that merely **leaves** keeps its subscriptions here: only a restart
+ends them. A departure is this node's view of the ring, and the peer may never
+share it - on a lossy link a node can be evicted and taken back as a member
+coming back (its token pass heard again) without ever learning it was gone, so
+it never subscribes again. While it is away nothing is published to it; the
+moment it is back, every topic it subscribed goes to it again as its current
+value. If it did see the departure and subscribes again, the topic's sequence
+to it starts again from zero, as for a new subscription.
+
 Placing your subscriptions inside `onMemberJoined` is still the right habit: it
 covers the first join and gives you one obvious place for `fetchTopics` too.
 

@@ -239,6 +239,28 @@ void BeeBusTopicMap::reserveRemote(size_t count) {
 
 void BeeBusTopicMap::removeNode(uint8_t nodeID) {
     dropNodeSlots(nodeID);
+    forgetRemoteOf(nodeID);
+}
+
+void BeeBusTopicMap::departNode(uint8_t nodeID) {
+    // Its subscriptions to our topics stay. A departure is this node's view of
+    // the ring, and the other side may never share it: a node evicted under
+    // loss and taken back as a member coming back (its token pass seen again)
+    // never learns it was gone, so it never subscribes again, and a dropped
+    // subscription would starve it for good. Only a restart (a new session,
+    // peerRestarted) ends them. While it is away nothing is published to it
+    // (the publish paths skip a non-member); its values are due again, as
+    // their current values, the moment it is back.
+    for (size_t i = 0; i < _local.size(); i++) {
+        const uint16_t slot = slotFor((uint16_t)i, nodeID, false);
+        if (slot == BEEBUS_TOPIC_NONE) continue;
+        _slots[slot].flags = (uint8_t)((_slots[slot].flags & ~(BEEBUS_SUB_F_SENT | BEEBUS_SUB_F_AWAIT)) |
+                                       BEEBUS_SUB_F_DEPARTED);
+    }
+    forgetRemoteOf(nodeID);
+}
+
+void BeeBusTopicMap::forgetRemoteOf(uint8_t nodeID) {
     for (size_t i = 0; i < _remote.size(); i++) {
         if ((uint8_t)(_remote[i].key >> 16) != nodeID) continue;
         // What the node told us, not what this application bound. The bindings
@@ -464,7 +486,10 @@ bool BeeBusTopicMap::subscribeSlot(uint16_t topicIndex, uint8_t nodeID, uint8_t 
     const uint16_t slot = slotFor(topicIndex, nodeID, true);
     if (slot == BEEBUS_TOPIC_NONE) return false;
     const bool wasSubscribed = subscriberCount(topicIndex) > 0;
-    _slots[slot].flags = (uint8_t)(_slots[slot].flags | BEEBUS_SUB_F_SUBSCRIBED);
+    // Back after a departure it saw as well: its count of this topic starts
+    // again from nothing, and so does ours to it.
+    if (_slots[slot].flags & BEEBUS_SUB_F_DEPARTED) _slots[slot].seq = 0;
+    _slots[slot].flags = (uint8_t)((_slots[slot].flags | BEEBUS_SUB_F_SUBSCRIBED) & ~BEEBUS_SUB_F_DEPARTED);
     _slots[slot].contractId = contractId;
     // Owed its first report immediately, whatever the deadband. Nothing is
     // awaited any more either: the subscription starts the stream afresh.

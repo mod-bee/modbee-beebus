@@ -178,7 +178,7 @@ BeeBusResult BeeBusProtocol::sendTopicValue(uint8_t destNodeID, uint16_t topicIn
     if (!streamed) stream.seq = seq;
     stream.lastSent = value;
     stream.lastSentAt = now;
-    stream.flags = (uint8_t)(stream.flags | BEEBUS_SUB_F_SENT);
+    stream.flags = (uint8_t)((stream.flags | BEEBUS_SUB_F_SENT) & ~BEEBUS_SUB_F_DEPARTED);
 
     // A string destination keeps which version of the text it has.
     if (source) {

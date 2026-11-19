@@ -129,6 +129,13 @@ struct BeeBusSubSlot {
 
 // A RELIABLE value has gone and its acknowledgement has not come back.
 #define BEEBUS_SUB_F_AWAIT         0x08
+// The destination left this node's view of the ring and has not been heard on
+// this topic since. Its subscription stands (see departNode); `seq` still
+// counts on from before. A SUBSCRIBE from it means it saw the departure too
+// and measures this topic afresh, so the count restarts from zero, as it
+// would for a new subscription; a publish to it first means it did not, and
+// the count goes on.
+#define BEEBUS_SUB_F_DEPARTED      0x10
 
 // Subscription terms, interned: subscribers wanting the same deadband and
 // interval share one record.
@@ -196,7 +203,11 @@ public:
     bool addRemote(uint8_t nodeID, uint16_t id, uint8_t type, void* variable,
                    const char* name, uint16_t textCap = 0);
     bool removeRemote(uint8_t nodeID, uint16_t id);
+    // A restart: everything of the node goes, its subscriptions to ours too.
     void removeNode(uint8_t nodeID);
+    // A departure: what it told us of its own topics goes; its subscriptions
+    // to ours stay, due again as current values when it is back (see the .cpp).
+    void departNode(uint8_t nodeID);
 
     uint16_t remoteIndex(uint8_t nodeID, uint16_t id) const;
     size_t remoteCount() const { return _remote.size(); }
@@ -248,6 +259,7 @@ public:
                        bool reliable = false);
     bool unsubscribeSlot(uint16_t topicIndex, uint8_t nodeID);
     void dropNodeSlots(uint8_t nodeID);
+    void forgetRemoteOf(uint8_t nodeID);
     uint16_t subscriberCount(uint16_t topicIndex) const;
 
     // --- RELIABLE streams, on the publishing node ---

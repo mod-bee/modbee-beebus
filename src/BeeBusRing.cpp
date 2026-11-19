@@ -373,11 +373,13 @@ void BeeBusProtocol::handleMemberLeft(uint8_t nodeID, uint8_t fromNodeID) {
 
     _operations.clearNodeOperations(nodeID);
 
-    // Its subscriptions to our topics go with it, and so does anything it told
-    // us about its own. The bindings this application made stay: a peer coming
-    // back should find its topics still bound, with their quality saying why
-    // the values cannot be acted on meanwhile.
-    _topicMap.removeNode(nodeID);
+    // What it told us about its own topics goes. Its subscriptions to ours
+    // stay until it restarts (a new session): a departure is only this node's
+    // view, and a peer taken back as a member coming back never learns it was
+    // gone, so it would never subscribe again. The bindings this application
+    // made stay too: a peer coming back should find its topics still bound,
+    // with their quality saying why the values cannot be acted on meanwhile.
+    _topicMap.departNode(nodeID);
 
     // The gap it leaves behind is one this node now owns.
     resetSolicitPacing();
