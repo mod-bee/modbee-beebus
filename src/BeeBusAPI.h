@@ -40,9 +40,10 @@
 #endif
 
 #if defined(BEEBUS_PLATFORM_ARDUINO)
-// Declared only for the convenience overload below. The definition is needed
-// solely in BeeBusAPI.cpp, so the core stays free of Arduino headers.
-class Stream;
+// For the convenience overload below. Included, not declared: Arduino cores
+// built on ArduinoCore-API (RP2040, SAMD, Renesas, Mbed) put Stream in the
+// arduino namespace, where a global declaration would clash with it.
+#include <Stream.h>
 #endif
 
 /**
