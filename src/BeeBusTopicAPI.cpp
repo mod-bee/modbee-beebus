@@ -76,6 +76,11 @@ bool BeeBusAPI::registerTopic(uint8_t nodeID, uint16_t topicID, char* text, uint
 bool BeeBusAPI::removeTopic(uint16_t topicID) {
     BEEBUS_GUARD();
     if (!_protocol) return false;
+    // A served topic takes its serve record with it. Left behind, the record
+    // is invisible and refuses the next serve of the same id, so an
+    // application that takes its topics down and puts them back (a new
+    // configuration over a running node) is told the id is in use.
+    if (_protocol->unserve(topicID)) return true;
     return _protocol->getTopicMap().removeLocal(topicID);
 }
 

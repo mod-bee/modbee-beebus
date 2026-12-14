@@ -498,6 +498,8 @@ public:
     bool addInputTopic(uint16_t topicID, char* text, uint16_t capacity);
     bool registerTopic(uint8_t nodeID, uint16_t topicID, char* text, uint16_t capacity);
 
+    // Takes one of this node's topics away, whether added or served (a served
+    // one is unserved). Subscribers stop hearing it.
     bool removeTopic(uint16_t topicID);
 
     // Reserves room for a known number of topics. Each insert keeps the map

@@ -69,6 +69,7 @@ void BeeBusTopicMap::clearAll() {
     }
     _local.clear();
     _remote.clear();
+    _parked.clear();
     _slots.clear();
     _contracts.clear();
     _rings.clear();
@@ -135,7 +136,70 @@ bool BeeBusTopicMap::addLocal(uint16_t id, uint8_t type, void* variable, bool wr
         ::operator delete(topic.lastText);
         return false;
     }
+
+    // Back under an id it had before: its subscribers are still subscribed.
+    for (size_t p = 0; p < _parked.size(); p++) {
+        if (_parked[p].id != id) continue;
+        const Parked parked = _parked[p];
+        _parked.eraseAt(p);
+        if (parked.type != (uint8_t)(type & BEEBUS_T_MASK)) {
+            // Another type under the same id: what they subscribed to is gone.
+            freeChain(parked.subHead);
+            releaseUnusedContracts();
+            break;
+        }
+        BeeBusLocalTopic& placed = _local[at];
+        placed.subHead = parked.subHead;
+        placed.subCount = parked.subCount;
+        // Nothing of the new variable has been sent to anyone, and nothing is
+        // awaited of what went before: every subscriber is due its value now.
+        for (uint16_t slot = placed.subHead; slot != BEEBUS_TOPIC_NONE; slot = _slots[slot].next) {
+            _slots[slot].flags =
+                (uint8_t)(_slots[slot].flags & ~(BEEBUS_SUB_F_SENT | BEEBUS_SUB_F_AWAIT));
+            _slots[slot].textSent = 0;
+        }
+        if (subscriberCount((uint16_t)at) > 0) _subscribedTopics++;
+        break;
+    }
     return true;
+}
+
+void BeeBusTopicMap::freeChain(uint16_t head) {
+    while (head != BEEBUS_TOPIC_NONE) {
+        const uint16_t next = _slots[head].next;
+        freeSlot(head);
+        head = next;
+    }
+}
+
+void BeeBusTopicMap::dropParkedSlots(uint8_t nodeID, uint16_t onlyId, bool anyId) {
+    for (size_t p = 0; p < _parked.size();) {
+        Parked& parked = _parked[p];
+        if (!anyId && parked.id != onlyId) {
+            p++;
+            continue;
+        }
+        uint16_t prev = BEEBUS_TOPIC_NONE;
+        uint16_t at = parked.subHead;
+        while (at != BEEBUS_TOPIC_NONE) {
+            const uint16_t next = _slots[at].next;
+            if (_slots[at].nodeID == nodeID) {
+                if (prev == BEEBUS_TOPIC_NONE) parked.subHead = next;
+                else _slots[prev].next = next;
+                parked.subCount--;
+                freeSlot(at);
+            } else {
+                prev = at;
+            }
+            at = next;
+        }
+        if (parked.subHead == BEEBUS_TOPIC_NONE) {
+            _parked.eraseAt(p);
+        } else {
+            p++;
+        }
+    }
+    releaseUnusedContracts();
 }
 
 bool BeeBusTopicMap::removeLocal(uint16_t id) {
@@ -148,12 +212,21 @@ bool BeeBusTopicMap::removeLocal(uint16_t id) {
     if (subscriberCount(index) > 0) {
         _subscribedTopics--;
     }
-    uint16_t slot = topic.subHead;
-    while (slot != BEEBUS_TOPIC_NONE) {
-        const uint16_t next = _slots[slot].next;
-        freeSlot(slot);
-        slot = next;
+    // Kept for the topic coming back under this id (see Parked), room
+    // permitting; freed otherwise.
+    bool parked = false;
+    if (topic.subHead != BEEBUS_TOPIC_NONE && _parked.size() < PARKED_MAX &&
+        growFor(_parked, _parked.size() + 1)) {
+        Parked entry;
+        entry.id = id;
+        entry.subHead = topic.subHead;
+        entry.subCount = topic.subCount;
+        entry.type = (uint8_t)(topic.last.type & BEEBUS_T_MASK);
+        parked = _parked.push_back(entry);
     }
+    if (!parked) freeChain(topic.subHead);
+    topic.subHead = BEEBUS_TOPIC_NONE;
+    topic.subCount = 0;
 
     setBuffer(id, 0);
     ::operator delete(_local[index].lastText);
@@ -560,6 +633,7 @@ bool BeeBusTopicMap::unsubscribeSlot(uint16_t topicIndex, uint8_t nodeID) {
 }
 
 void BeeBusTopicMap::dropNodeSlots(uint8_t nodeID) {
+    dropParkedSlots(nodeID, 0, true);
     for (size_t i = 0; i < _local.size(); i++) {
         const uint16_t slot = slotFor((uint16_t)i, nodeID, false);
         if (slot == BEEBUS_TOPIC_NONE) continue;
@@ -1004,7 +1078,8 @@ size_t BeeBusTopicMap::heapBytes() const {
                    _remote.capacity() * sizeof(BeeBusRemoteTopic) +
                    _slots.capacity() * sizeof(BeeBusSubSlot) +
                    _contracts.capacity() * sizeof(BeeBusContract) +
-                   _due.capacity() * sizeof(BeeBusDuePublish);
+                   _due.capacity() * sizeof(BeeBusDuePublish) +
+                   _parked.capacity() * sizeof(Parked);
     for (size_t i = 0; i < _rings.size(); i++) {
         bytes += sizeof(Ring) + _rings[i].depth * sizeof(BeeBusTopicSample) +
                  (size_t)_rings[i].depth * _rings[i].textCap;

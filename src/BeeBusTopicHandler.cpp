@@ -390,6 +390,8 @@ uint8_t BeeBusTopicHandler::handleUnsubscribe(const BeeBusTopicPdu& pdu, uint8_t
     const uint16_t index = map.localIndex(pdu.topicID);
     if (index != BEEBUS_TOPIC_NONE) {
         map.unsubscribeSlot(index, srcNodeID);
+    } else {
+        map.unsubscribeParked(pdu.topicID, srcNodeID);
     }
     return BEEBUS_TOP_OK;
 }

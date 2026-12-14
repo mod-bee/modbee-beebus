@@ -277,6 +277,10 @@ public:
     // stopped. Returns how many.
     uint16_t streamResend(uint8_t nodeID);
 
+    // A peer unsubscribing from a topic that is removed at the moment: its
+    // place in the kept subscriber chain goes (see Parked).
+    void unsubscribeParked(uint16_t id, uint8_t nodeID) { dropParkedSlots(nodeID, id, false); }
+
     // Whether any local topic has a subscriber, so the scan can be skipped.
     bool hasSubscribers() const { return _subscribedTopics > 0; }
 
@@ -361,6 +365,25 @@ private:
     BeeBusList<BeeBusRemoteTopic> _remote;     // Sorted by key
     BeeBusList<BeeBusSubSlot> _slots;          // Arena
     BeeBusList<BeeBusContract> _contracts;     // Interned
+
+    // Subscriber chains of topics the application removed, kept by id so that
+    // putting the topic back (a new configuration over a running node, the
+    // same ids on new variables) finds its subscribers still there. They
+    // subscribed once and have no reason to again: without this they would
+    // wait on a topic that was back but no longer sent to them. Bounded; a
+    // chain that finds no room is freed as before. Dropped when its node
+    // restarts or unsubscribes, and taken back only by a topic of the same
+    // type.
+    struct Parked {
+        uint16_t id;
+        uint16_t subHead;
+        uint8_t subCount;
+        uint8_t type;
+    };
+    BeeBusList<Parked> _parked;
+    static const size_t PARKED_MAX = 64;
+    void freeChain(uint16_t head);
+    void dropParkedSlots(uint8_t nodeID, uint16_t onlyId, bool anyId);
 
     uint16_t _slotFree;          // Free-list head
     uint16_t _scanCursor;
