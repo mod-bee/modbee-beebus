@@ -57,7 +57,7 @@ public:
     void clear() { _count = 0; _used = 0; }
 private:
     BeeBusTopicEntry _entries[BEEBUS_TOPIC_LIST_MAX_ENTRIES];
-    char _names[BEEBUS_MAX_RX_BUFFER];
+    char _names[BEEBUS_SECTION_MAX_LEN + 1];   // A page is one section
     uint8_t _count;
     uint16_t _used;
 };

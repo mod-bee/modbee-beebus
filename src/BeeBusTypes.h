@@ -42,37 +42,63 @@ inline uint16_t bb_unpackBE16(const uint8_t* in) {
 // on the next turn. A byte the line invented costs one invitation.
 #define BEEBUS_ANNOUNCE_BYTE     0x55    // Alternating bits; not FLAG or ESC
 
-// Network configuration limits
-#define BEEBUS_MAX_RX_BUFFER     512     // Maximum receive buffer size
-#define BEEBUS_MAX_TX_BUFFER     512     // Maximum transmit buffer size
+// The longest frame, from the opening flag to the end of the CRC, unescaped.
+// 1024 by default: a frame carries several sections (each at most 511 bytes,
+// the reach of a section's length field), and a tunnel moving a program to a
+// controller fills two of them a turn. The Modbus CRC-16 keeps its Hamming
+// distance of 4 to about 4 KB, so the check is no weaker at this length.
+//
+// Every node on a segment must agree: a frame longer than a receiver's buffer
+// is abandoned as noise. A small board may lower both, for the whole segment,
+// at the cost of the bytes a tunnel carries per turn; no PDU needs more than
+// 300, so 512 still carries everything but full-size tunnel segments.
+#ifndef BEEBUS_MAX_RX_BUFFER
+#define BEEBUS_MAX_RX_BUFFER     1024    // Longest frame this node can receive
+#endif
+#ifndef BEEBUS_MAX_TX_BUFFER
+#define BEEBUS_MAX_TX_BUFFER     1024    // Longest frame this node builds
+#endif
 // The longest frame as it travels: every byte after the opening flag escaped
 // (two on the wire), and the closing flag. What a datagram transport must be
 // able to receive in one piece.
-#define BEEBUS_MAX_WIRE_FRAME    (2 * BEEBUS_MAX_TX_BUFFER + 2)
+#define BEEBUS_MAX_WIRE_FRAME    (2 * (BEEBUS_MAX_RX_BUFFER > BEEBUS_MAX_TX_BUFFER \
+                                       ? BEEBUS_MAX_RX_BUFFER : BEEBUS_MAX_TX_BUFFER) + 2)
 
 // FLAG, SRC, NEXT, FLAGS, CRC16. Everything beyond that is optional and
 // announced by a bit in FLAGS.
 #define BEEBUS_MIN_FRAME_LEN     6
 
+// The longest frame that carries no section: the fixed header, every optional
+// field FLAGS can pull in (round and window, joined, left, bulk peer) and the
+// CRC. A control frame is built on the stack in this much, not in a buffer
+// sized for the longest data frame.
+#define BEEBUS_CONTROL_FRAME_MAX 16
+
 // Bytes drained from the transport per loop() call. Bounds worst-case time in
 // processIncoming() when a node is flooded, so the application loop still runs.
-// Leftover bytes stay buffered in the transport and are taken next call.
+// Leftover bytes stay buffered in the transport and are taken next call. One
+// longest frame as it travels, so a full frame is never split across two
+// passes through loop() and its sender's turn is not left waiting on ours.
 //
 // Not the only bound: draining also stops when the assembled-frame queue is
 // full, since this many bytes holds many more control frames than that queue
 // has slots. Both limits leave the surplus in the transport rather than
 // dropping it.
-#define BEEBUS_MAX_RX_BYTES_PER_LOOP  1024
+#ifndef BEEBUS_MAX_RX_BYTES_PER_LOOP
+#define BEEBUS_MAX_RX_BYTES_PER_LOOP  BEEBUS_MAX_WIRE_FRAME
+#endif
 
 // --- Section header ---
-// A section is [LEN16][DEST][PDU...], where LEN counts DEST plus the PDU. The
-// Modbus quantity limits cap a PDU at 254 bytes, so the high bits of LEN are
-// spare and carry per-section flags.
+// A section is [LEN16][DEST][PDU...], where LEN counts DEST plus the PDU. Nine
+// bits of it are the length, so one section holds at most 511 bytes; the high
+// bits carry per-section flags. A frame longer than that carries several
+// sections rather than one long one.
 //
 //     15    14   13 12   11 10  9    8 .. 0
 //    | ACK | RSP | resvd | PDU TYPE |  LENGTH |
 //
 #define BEEBUS_SECTION_LEN_MASK   0x01FF  // Bits 0..8 are the length
+#define BEEBUS_SECTION_MAX_LEN    0x01FF  // DEST + PDU, the most one section holds
 
 // Which kind of PDU the section carries, the way an EtherType or an IP protocol
 // number says what a frame is carrying. Modbus is 0. A receiver that does not
@@ -164,11 +190,21 @@ inline const char* bb_stateName(BeeBusState state) {
 #define BEEBUS_HDR_HAS_SECTIONS   0x08   // PDU sections follow the header
 #define BEEBUS_HDR_TURN           0x10   // Alternating bit: which turn this is
 #define BEEBUS_HDR_REPEAT         0x20   // This frame repeats one already sent
+#define BEEBUS_HDR_BULK           0x40   // Pulls in one byte: the peer of a bulk transfer
+
+// 0x80 is unassigned and sent as zero.
 
 // TURN and REPEAT carry no value byte. TURN toggles each time a node takes the
 // token afresh and holds across retransmissions, so a successor can tell a new
 // turn from a repeat of the one it already took. REPEAT says the sender has sent
 // this frame before, separating a retransmission from a medium duplicate.
+//
+// BULK says the sender is running a bulk transfer with the node it names: a
+// gateway moving a program to a controller. Every other member hearing it
+// stands back (sends only what it owes and what is urgent, starts nothing new
+// and invites nobody) until it has not been heard for two rotations, so the
+// ring's turns go to the transfer while it runs and a gateway that dies holds
+// nothing up. See BeeBusProtocol::bulkQuiet().
 
 // Offsets of the three fixed header bytes, past the frame marker at 0.
 #define BEEBUS_HDR_SRC            1
@@ -189,6 +225,7 @@ struct BeeBusHeader {
     uint8_t solicitWindow = 0;    // Valid when BEEBUS_HDR_SOLICIT is set
     uint8_t joinedNodeID = 0;     // Valid when BEEBUS_HDR_MEMBER_JOINED is set
     uint8_t leftNodeID = 0;       // Valid when BEEBUS_HDR_MEMBER_LEFT is set
+    uint8_t bulkPeer = 0;         // Valid when BEEBUS_HDR_BULK is set
 
     uint16_t sectionStart = 0;    // Parsing only: first byte past the header
 
@@ -201,6 +238,7 @@ struct BeeBusHeader {
     }
     void joined(uint8_t nodeID) { flags |= BEEBUS_HDR_MEMBER_JOINED; joinedNodeID = nodeID; }
     void left(uint8_t nodeID)   { flags |= BEEBUS_HDR_MEMBER_LEFT; leftNodeID = nodeID; }
+    void bulk(uint8_t peer)     { flags |= BEEBUS_HDR_BULK; bulkPeer = peer; }
 };
 
 // Usable node IDs. 0 means "none" in the header fields, so an addressable node

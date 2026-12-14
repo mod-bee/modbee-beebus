@@ -18,7 +18,7 @@ else()
 endif()
 
 option(BEEBUS_BUILD_EXAMPLES "Build the plain C++ examples" ${BEEBUS_TOP_LEVEL})
-option(BEEBUS_BUILD_TESTS    "Build the tests, when a test/ directory is present" ${BEEBUS_TOP_LEVEL})
+option(BEEBUS_BUILD_TESTS    "Build the tests in tests/ (simulated bus, no framework needed)" ${BEEBUS_TOP_LEVEL})
 option(BEEBUS_SANITIZE       "Build with the address and undefined behaviour sanitizers" OFF)
 option(BEEBUS_SANITIZE_THREAD "Build with the thread sanitizer (excludes BEEBUS_SANITIZE)" OFF)
 
@@ -125,8 +125,8 @@ endif()
 # TESTS
 # =============================================================================
 
-# Only built when a test/ directory is present.
-if(BEEBUS_BUILD_TESTS AND EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/test/CMakeLists.txt)
+# Run with ctest, or run beebus_tests directly (a test name selects one).
+if(BEEBUS_BUILD_TESTS)
     enable_testing()
-    add_subdirectory(test)
+    add_subdirectory(tests)
 endif()

@@ -25,6 +25,7 @@ BeeBusIO::BeeBusIO(BeeBusProtocol& protocol)
       _primaryRxPos(0),
       _inFrame(false),
       _escapePending(false),
+      _processingBuffer(nullptr),
       _processingBufferLen(0) {
 
     // Initialize frame queue
@@ -196,19 +197,23 @@ void BeeBusIO::queueAssembledFrame() {
 // --- Queued frames ---
 void BeeBusIO::processQueuedFrames() {
     while (_frameCount > 0) {
+        // Read where it lies, and released once it has been read.
         const CompleteFrame& frame = _frames[_frameHead];
-        memcpy(_processingBuffer, frame.data, frame.length);
+        _processingBuffer = frame.data;
         _processingBufferLen = frame.length;
-        _frameHead = (uint8_t)((_frameHead + 1) % MAX_FRAME_QUEUE);
-        _frameCount--;
 
         processCompleteFrame();
+
+        _processingBuffer = nullptr;
+        _processingBufferLen = 0;
+        _frameHead = (uint8_t)((_frameHead + 1) % MAX_FRAME_QUEUE);
+        _frameCount--;
     }
 }
 
 // --- Frame processing ---
 void BeeBusIO::processCompleteFrame() {
-    if (_processingBufferLen < BEEBUS_MIN_FRAME_LEN) {
+    if (_processingBuffer == nullptr || _processingBufferLen < BEEBUS_MIN_FRAME_LEN) {
         return;
     }
 
@@ -643,7 +648,7 @@ bool BeeBusIO::sendTokenFrame(const BeeBusHeader& header) {
         return false;
     }
 
-    uint8_t buffer[BEEBUS_MAX_TX_BUFFER];
+    uint8_t buffer[BEEBUS_CONTROL_FRAME_MAX];
     const uint16_t frameLen = BeeBusFrame::buildControlFrame(buffer, sizeof(buffer), header);
     if (frameLen == 0) {
         BEEBUS_DEBUG_IO("TOKEN: Failed to build frame");
@@ -663,7 +668,7 @@ bool BeeBusIO::sendJoinRequestFrame(uint8_t srcNodeID) {
     header.srcNodeID = srcNodeID;
     header.joined(srcNodeID);        // First person: we are the one joining
 
-    uint8_t buffer[BEEBUS_MAX_TX_BUFFER];
+    uint8_t buffer[BEEBUS_CONTROL_FRAME_MAX];
     const uint16_t frameLen = BeeBusFrame::buildControlFrame(buffer, sizeof(buffer), header);
     if (frameLen == 0) {
         return false;
@@ -704,7 +709,7 @@ bool BeeBusIO::sendDepartureFrame(uint8_t srcNodeID) {
     header.srcNodeID = srcNodeID;
     header.left(srcNodeID);          // First person: we are the one leaving
 
-    uint8_t buffer[BEEBUS_MAX_TX_BUFFER];
+    uint8_t buffer[BEEBUS_CONTROL_FRAME_MAX];
     const uint16_t frameLen = BeeBusFrame::buildControlFrame(buffer, sizeof(buffer), header);
     if (frameLen == 0) {
         return false;

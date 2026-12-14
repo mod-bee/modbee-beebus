@@ -178,8 +178,11 @@ private:
     // long-running embedded node fragments its heap. Same bytes either way.
     uint8_t _txFrameBuffer[BEEBUS_MAX_TX_BUFFER];
 
-    // Processing buffer (contains complete frames for processing)
-    uint8_t _processingBuffer[BEEBUS_MAX_RX_BUFFER];
+    // The frame being processed: the queue slot it was assembled into, read in
+    // place. Nothing assembles a frame while one is being processed, so the
+    // slot cannot change underneath it, and a copy would cost a whole frame's
+    // worth of RAM for nothing.
+    const uint8_t* _processingBuffer;
     uint16_t _processingBufferLen;
 
     // Frame extraction queue

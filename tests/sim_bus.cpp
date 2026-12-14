@@ -1,0 +1,199 @@
+#include "sim_bus.h"
+
+#include <algorithm>
+
+namespace sim {
+
+// --- Clock ---
+
+uint64_t& nowNs() {
+    // Starts a little way in, so no stamp the library takes is zero, which
+    // several of its fields use to mean "never".
+    static uint64_t now = 1000000000ull;
+    return now;
+}
+
+namespace {
+
+bb_time_t simMillis() { return (bb_time_t)(nowNs() / 1000000ull); }
+bb_time_t simMicros() { return (bb_time_t)(nowNs() / 1000ull); }
+
+uint32_t simEntropy() {
+    static uint32_t state = 0x2545F491u;
+    state ^= state << 13;
+    state ^= state >> 17;
+    state ^= state << 5;
+    return state;
+}
+
+} // namespace
+
+void installClock() {
+    bb_setClockSource(&simMillis, &simMicros);
+    bb_setEntropySource(&simEntropy);
+}
+
+void advanceUs(uint64_t us) { nowNs() += us * 1000ull; }
+
+// --- Medium ---
+
+void SimMedium::attach(SimTransport* t) {
+    if (std::find(_taps.begin(), _taps.end(), t) == _taps.end()) _taps.push_back(t);
+}
+
+void SimMedium::detach(SimTransport* t) {
+    _taps.erase(std::remove(_taps.begin(), _taps.end(), t), _taps.end());
+}
+
+size_t SimMedium::transmit(SimTransport* from, const uint8_t* data, size_t length) {
+    if (length == 0) return 0;
+    const uint64_t now = nowNs();
+
+    // Ten bits a byte: start, eight data, stop.
+    const uint64_t byteNs = _bps ? (10ull * 1000000000ull) / _bps : 0;
+
+    uint64_t start = now;
+    if (_busyUntilNs > now) {
+        overlaps++;
+        start = _busyUntilNs;
+    }
+    _busyUntilNs = start + byteNs * length;
+    busyNs += byteNs * length;
+    bytesCarried += length;
+    framesCarried++;
+    if (onTransmit) onTransmit(from, data, length);
+
+    for (SimTransport* tap : _taps) {
+        if (tap == from) continue;
+
+        // Damage one body byte for this receiver alone. A frame (more than a
+        // lone announcement byte) is what loss is meant for.
+        size_t damageAt = (size_t)-1;
+        uint8_t damage = 0;
+        if (_loss > 0.0 && length > 4 && _rng.unit() < _loss) {
+            damageAt = 1 + _rng.below((uint32_t)(length - 2));
+            damage = (uint8_t)(1 + _rng.below(255));
+            framesDamaged++;
+        }
+        for (size_t i = 0; i < length; i++) {
+            const uint8_t byte = i == damageAt ? (uint8_t)(data[i] ^ damage) : data[i];
+            tap->deliver(start + byteNs * (i + 1), byte);
+        }
+    }
+    return length;
+}
+
+// --- Transport ---
+
+int SimTransport::available() {
+    const uint64_t now = nowNs();
+    int count = 0;
+    for (const Arrival& a : _rx) {
+        if (a.atNs > now) break;
+        count++;
+    }
+    return count;
+}
+
+int SimTransport::read() {
+    if (_rx.empty() || _rx.front().atNs > nowNs()) return -1;
+    const uint8_t byte = _rx.front().byte;
+    _rx.pop_front();
+    return byte;
+}
+
+// --- Network ---
+
+SimNetwork::SimNetwork(uint32_t bitsPerSecond, uint64_t seed) : medium(bitsPerSecond) {
+    installClock();
+    medium.seed(seed);
+}
+
+SimNetwork::~SimNetwork() {
+    // The nodes go before their transports, which they hold pointers to.
+    for (auto& n : _nodes) n->api.reset();
+    _nodes.clear();
+}
+
+BeeBusAPI& SimNetwork::add(uint8_t nodeID, const BeeBusConfig& config) {
+    std::unique_ptr<Node> n(new Node());
+    n->transport.reset(new SimTransport(medium));
+    n->api.reset(new BeeBusAPI());
+    n->api->begin(n->transport.get(), nodeID, config);
+    n->api->connect();
+    _nodes.push_back(std::move(n));
+    return *_nodes.back()->api;
+}
+
+BeeBusAPI* SimNetwork::byId(uint8_t nodeID) {
+    for (auto& n : _nodes) {
+        if (n->api->getNodeID() == nodeID) return n->api.get();
+    }
+    return nullptr;
+}
+
+void SimNetwork::step() {
+    for (auto& n : _nodes) n->api->loop();
+    if (onStep) onStep();
+    advanceUs(stepUs);
+}
+
+void SimNetwork::runMs(uint64_t ms) {
+    const uint64_t until = nowNs() + ms * 1000000ull;
+    while (nowNs() < until) step();
+}
+
+bool SimNetwork::runUntil(const std::function<bool()>& done, uint64_t limitMs) {
+    const uint64_t until = nowNs() + limitMs * 1000000ull;
+    while (nowNs() < until) {
+        if (done()) return true;
+        step();
+    }
+    return done();
+}
+
+bool SimNetwork::formRing(uint64_t limitMs) {
+    return runUntil([this]() {
+        for (auto& n : _nodes) {
+            if (n->transport->muted()) continue;
+            if (!n->api->isConnected()) return false;
+            if (n->api->getMemberCount() != _nodes.size()) return false;
+        }
+        return true;
+    }, limitMs);
+}
+
+} // namespace sim
+
+namespace sim {
+
+std::vector<uint8_t> escapeFrame(const uint8_t* body, size_t length) {
+    std::vector<uint8_t> out;
+    out.push_back(BEEBUS_FLAG);
+    for (size_t i = 1; i < length; i++) {
+        if (body[i] == BEEBUS_FLAG || body[i] == BEEBUS_ESC) {
+            out.push_back(BEEBUS_ESC);
+            out.push_back((uint8_t)(body[i] ^ BEEBUS_ESC_XOR));
+        } else {
+            out.push_back(body[i]);
+        }
+    }
+    out.push_back(BEEBUS_FLAG);
+    return out;
+}
+
+std::vector<uint8_t> unescapeFrame(const uint8_t* wire, size_t length) {
+    std::vector<uint8_t> out;
+    if (length < 2 || wire[0] != BEEBUS_FLAG || wire[length - 1] != BEEBUS_FLAG) return out;
+    out.push_back(BEEBUS_FLAG);
+    for (size_t i = 1; i + 1 < length; i++) {
+        if (wire[i] == BEEBUS_ESC && i + 2 < length) {
+            out.push_back((uint8_t)(wire[++i] ^ BEEBUS_ESC_XOR));
+        } else {
+            out.push_back(wire[i]);
+        }
+    }
+    return out;
+}
+
+} // namespace sim

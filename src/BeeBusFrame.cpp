@@ -12,6 +12,7 @@ uint16_t BeeBusFrame::buildHeader(uint8_t* buffer, uint16_t bufLen, const BeeBus
     if (header.has(BEEBUS_HDR_SOLICIT))       needed += 2;
     if (header.has(BEEBUS_HDR_MEMBER_JOINED)) needed++;
     if (header.has(BEEBUS_HDR_MEMBER_LEFT))   needed++;
+    if (header.has(BEEBUS_HDR_BULK))          needed++;
 
     if (bufLen < needed + 2) {   // Room for the CRC as well
         return 0;
@@ -34,6 +35,7 @@ uint16_t BeeBusFrame::buildHeader(uint8_t* buffer, uint16_t bufLen, const BeeBus
     }
     if (header.has(BEEBUS_HDR_MEMBER_JOINED)) buffer[pos++] = header.joinedNodeID;
     if (header.has(BEEBUS_HDR_MEMBER_LEFT))   buffer[pos++] = header.leftNodeID;
+    if (header.has(BEEBUS_HDR_BULK))          buffer[pos++] = header.bulkPeer;
 
     return pos;
 }
@@ -85,6 +87,10 @@ bool BeeBusFrame::parseHeader(const uint8_t* buffer, uint16_t length, BeeBusHead
     if (header.has(BEEBUS_HDR_MEMBER_LEFT)) {
         if (pos >= limit) return false;
         header.leftNodeID = buffer[pos++];
+    }
+    if (header.has(BEEBUS_HDR_BULK)) {
+        if (pos >= limit) return false;
+        header.bulkPeer = buffer[pos++];
     }
 
     header.sectionStart = pos;

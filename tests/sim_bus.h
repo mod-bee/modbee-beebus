@@ -1,0 +1,192 @@
+#pragma once
+
+// A shared bus in memory, on a clock the test owns.
+//
+// Every node in the process is a BeeBusAPI on a SimTransport, and every
+// transport hangs off one SimMedium: what one node writes, every other node
+// reads, a byte at a time at the line rate, exactly as on an RS485 pair. The
+// clock is the library's own replaceable source (bb_setClockSource), so a
+// transfer that takes twenty seconds of line time takes as long as the host
+// needs to run the nodes, and timing behaviour does not depend on how fast the
+// host is or how busy it is.
+//
+// Loss is injected per receiver and per frame: a frame that is "lost" at one
+// node arrives there with a byte damaged, so its CRC fails, the way line noise
+// loses a frame. The other nodes still hear it whole.
+//
+// Transmissions are serialised. A node that starts while the line is still
+// carrying somebody else's frame is queued behind it and counted as an overlap,
+// which on a real bus would have been a collision; the protocol's carrier
+// sense is meant to keep that count at zero.
+
+#include <BeeBusGlobal.h>
+
+#include <deque>
+#include <functional>
+#include <memory>
+#include <vector>
+
+namespace sim {
+
+// --- Clock ---
+
+// Simulated time in nanoseconds since the test began. One per process, like
+// the library's clock source.
+uint64_t& nowNs();
+void installClock();
+void advanceUs(uint64_t us);
+
+// Deterministic, so a failing run can be replayed.
+class Rng {
+public:
+    explicit Rng(uint64_t seed = 0x9E3779B97F4A7C15ull) : _s(seed ? seed : 1) {}
+    uint64_t next() {
+        _s ^= _s << 13;
+        _s ^= _s >> 7;
+        _s ^= _s << 17;
+        return _s;
+    }
+    // In [0, 1).
+    double unit() { return (double)(next() >> 11) * (1.0 / 9007199254740992.0); }
+    uint32_t below(uint32_t n) { return n ? (uint32_t)(next() % n) : 0; }
+
+private:
+    uint64_t _s;
+};
+
+class SimTransport;
+
+class SimMedium {
+public:
+    // bitsPerSecond 0 delivers every byte the moment it is written.
+    explicit SimMedium(uint32_t bitsPerSecond = 115200) : _bps(bitsPerSecond) {}
+
+    void setLoss(double probability) { _loss = probability; }
+    void seed(uint64_t s) { _rng = Rng(s); }
+
+    uint32_t bitsPerSecond() const { return _bps; }
+
+    // Called by a transport.
+    void attach(SimTransport* t);
+    void detach(SimTransport* t);
+    size_t transmit(SimTransport* from, const uint8_t* data, size_t length);
+
+    // Sees every transmission whole, as written (escaped and flagged), before
+    // any receiver's copy is damaged. For a test that inspects frames.
+    std::function<void(const SimTransport* from, const uint8_t* data, size_t length)> onTransmit;
+
+    // What the line has carried.
+    uint64_t bytesCarried = 0;
+    uint64_t framesCarried = 0;
+    uint64_t framesDamaged = 0;     // Receptions spoiled by injected loss
+    uint64_t overlaps = 0;          // Starts while the line was still busy
+    uint64_t busyNs = 0;            // Time the line spent carrying bytes
+
+private:
+    uint32_t _bps;
+    double _loss = 0.0;
+    Rng _rng;
+    uint64_t _busyUntilNs = 0;
+    std::vector<SimTransport*> _taps;
+};
+
+class SimTransport : public BeeBusTransport {
+public:
+    explicit SimTransport(SimMedium& medium) : _medium(medium) {}
+    ~SimTransport() override { end(); }
+
+    bool begin() override {
+        if (!_attached) _medium.attach(this);
+        _attached = true;
+        return true;
+    }
+    void end() override {
+        if (_attached) _medium.detach(this);
+        _attached = false;
+        _rx.clear();
+    }
+    int available() override;
+    int read() override;
+    size_t write(const uint8_t* buffer, size_t length) override {
+        if (!_attached || _muted) return length;   // A dead node's transmitter
+        return _medium.transmit(this, buffer, length);
+    }
+    bool isConnected() const override { return _attached; }
+    uint32_t bitsPerSecond() const override { return _medium.bitsPerSecond(); }
+
+    // Cuts the node off the bus in both directions without telling it: a
+    // cable pulled, a board powered down.
+    void setMuted(bool muted) {
+        _muted = muted;
+        if (muted) _rx.clear();
+    }
+    bool muted() const { return _muted; }
+
+    void deliver(uint64_t atNs, uint8_t byte) {
+        if (!_muted) _rx.push_back(Arrival{atNs, byte});
+    }
+
+private:
+    struct Arrival {
+        uint64_t atNs;
+        uint8_t byte;
+    };
+    SimMedium& _medium;
+    std::deque<Arrival> _rx;
+    bool _attached = false;
+    bool _muted = false;
+};
+
+// A set of nodes on one medium, and the loop that runs them.
+class SimNetwork {
+public:
+    explicit SimNetwork(uint32_t bitsPerSecond = 115200, uint64_t seed = 1);
+    ~SimNetwork();
+
+    SimMedium medium;
+
+    // Adds a node and starts it (begin + connect). Returns its index.
+    BeeBusAPI& add(uint8_t nodeID, const BeeBusConfig& config = BeeBusConfig());
+    BeeBusAPI& node(size_t index) { return *_nodes[index]->api; }
+    BeeBusAPI* byId(uint8_t nodeID);
+    SimTransport& transport(size_t index) { return *_nodes[index]->transport; }
+    size_t size() const { return _nodes.size(); }
+
+    // Each node's loop() once, then the clock moves on by stepUs.
+    void step();
+    uint64_t stepUs = 50;
+
+    // Called once per step, after the nodes have run: the application.
+    std::function<void()> onStep;
+
+    // Runs for `ms` of simulated time.
+    void runMs(uint64_t ms);
+
+    // Runs until `done` holds or `limitMs` passes. True when it held.
+    bool runUntil(const std::function<bool()>& done, uint64_t limitMs);
+
+    // Until every node counts every other as a member.
+    bool formRing(uint64_t limitMs = 60000);
+
+    uint64_t nowMs() const { return nowNs() / 1000000ull; }
+
+private:
+    struct Node {
+        std::unique_ptr<SimTransport> transport;
+        std::unique_ptr<BeeBusAPI> api;
+    };
+    std::vector<std::unique_ptr<Node>> _nodes;
+};
+
+} // namespace sim
+
+namespace sim {
+
+// A frame as it travels: the body (whose first byte is the frame marker)
+// escaped and wrapped in flags, as BeeBusIO sends it.
+std::vector<uint8_t> escapeFrame(const uint8_t* body, size_t length);
+
+// The reverse, for a frame seen on the wire. Empty when it is not one.
+std::vector<uint8_t> unescapeFrame(const uint8_t* wire, size_t length);
+
+} // namespace sim
