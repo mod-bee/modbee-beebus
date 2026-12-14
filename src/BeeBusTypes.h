@@ -819,6 +819,11 @@ struct BeeBusPendingModbusOp {
     // reason it was recorded.
     bool noSupersede = false;
 
+    // Goes out even while somebody else's bulk transfer has this node standing
+    // back: a publish of a topic marked urgent (setTopicUrgent, or a serve with
+    // `urgent`), an alarm that cannot wait the seconds a transfer takes.
+    bool urgent = false;
+
     BeeBusModbusRequest req;                  // Request data
     bb_time_t timestamp;                // Queue timestamp
     uint8_t retryCount;                 // Retry counter

@@ -128,6 +128,16 @@ inline T bb_setting(T configured, T builtIn) {
 
 #define BEEBUS_ROTATIONS_REJOIN        30   // Grace for a ring healing itself
 
+// Rotations a node goes on standing back for a bulk transfer after the last
+// frame that announced it. The holder announces it in every frame, once a
+// rotation, so two survives one lost frame, and a holder that has died frees
+// the ring within two rotations.
+#define BEEBUS_ROTATIONS_BULK_LAPSE     2
+
+// The longest one setBulk() holds the ring for. A transfer renews it while it
+// runs; a caller that forgets frees the ring after this, not never.
+#define BEEBUS_BULK_MAX_MS          30000
+
 // Token passes a node may hear go by without one being addressed to it before
 // it concludes the ring is running without it. Evidence rather than a timeout:
 // a member is handed the token once per rotation. Comfortably more than

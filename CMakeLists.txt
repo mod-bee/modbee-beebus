@@ -76,6 +76,8 @@ set(BEEBUS_SOURCES
     src/BeeBusTopicAPI.cpp
     src/BeeBusStreams.cpp
     src/BeeBusBinding.cpp
+    src/BeeBusTunnel.cpp
+    src/BeeBusTunnelAPI.cpp
     src/BeeBusModbusDataMap.cpp
     src/BeeBusModbusFrame.cpp
     src/BeeBusModbusHandler.cpp

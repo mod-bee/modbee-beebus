@@ -257,6 +257,10 @@ void BeeBusIO::processCompleteFrame() {
     _protocol.observeFrame(
         header, (bb_time_t)(((uint64_t)(_processingBufferLen + 1) * lineByteTimeUs()) / 1000));
 
+    // Whether somebody's bulk transfer is running, before the sections: a
+    // node told to stand back stands back from this frame on.
+    _protocol.noteBulkHeader(header);
+
     // Sections first: they are the time critical part, because several nodes
     // acting on one frame is what keeps their outputs in step.
     if (header.has(BEEBUS_HDR_HAS_SECTIONS)) {
@@ -340,6 +344,16 @@ void BeeBusIO::processModbusData(const BeeBusHeader& header) {
 
             case BEEBUS_PDU_TOPIC:
                 processTopicSection(_processingBuffer, section, header.srcNodeID);
+                break;
+
+            case BEEBUS_PDU_TUNNEL:
+                // Addressed to one node only; a tunnel has no broadcast.
+                if (section.end > section.start + 1 &&
+                    _processingBuffer[section.start] == _protocol.getNodeID()) {
+                    _protocol.tunnels().receive(header.srcNodeID,
+                                                &_processingBuffer[section.start + 1],
+                                                (uint16_t)(section.end - section.start - 1));
+                }
                 break;
 
             default:
@@ -644,10 +658,13 @@ void BeeBusIO::handleModbusResponse(const BeeBusModbusRequest& response, uint8_t
 }
 
 // --- Frame transmission ---
-bool BeeBusIO::sendTokenFrame(const BeeBusHeader& header) {
+bool BeeBusIO::sendTokenFrame(const BeeBusHeader& tokenHeader) {
     if (!isTransmissionReady()) {
         return false;
     }
+
+    BeeBusHeader header = tokenHeader;
+    _protocol.applyBulk(header);
 
     uint8_t buffer[BEEBUS_CONTROL_FRAME_MAX];
     const uint16_t frameLen = BeeBusFrame::buildControlFrame(buffer, sizeof(buffer), header);
@@ -709,6 +726,7 @@ bool BeeBusIO::sendDepartureFrame(uint8_t srcNodeID) {
     BeeBusHeader header;
     header.srcNodeID = srcNodeID;
     header.left(srcNodeID);          // First person: we are the one leaving
+    _protocol.applyBulk(header);
 
     uint8_t buffer[BEEBUS_CONTROL_FRAME_MAX];
     const uint16_t frameLen = BeeBusFrame::buildControlFrame(buffer, sizeof(buffer), header);
@@ -727,6 +745,11 @@ bool BeeBusIO::sendDataFrame(const BeeBusHeader& tokenHeader) {
     uint8_t* buffer = _txFrameBuffer;
     BeeBusOperations& operations = _protocol.getOperations();
 
+    // Somebody else's bulk transfer is running and this node is neither end
+    // of it: what it owes goes (responses, acknowledgements, urgent topics),
+    // and everything it would start waits in the queue, not ageing.
+    const bool quiet = _protocol.bulkQuiet();
+
     // What this frame may carry: the operations ready now, in queue order, and
     // the responses queued now. Kept as keys rather than copies; nothing in the
     // queue is copied or allocated to send it.
@@ -742,6 +765,9 @@ bool BeeBusIO::sendDataFrame(const BeeBusHeader& tokenHeader) {
             // A read, or a write awaiting acknowledgement, already went out. It
             // stays queued until its answer or its timeout, and is not sent twice.
             if (op.awaitingResponse) {
+                continue;
+            }
+            if (quiet && !op.urgent) {
                 continue;
             }
             // A function code the frame builder cannot encode would be emitted
@@ -787,10 +813,11 @@ bool BeeBusIO::sendDataFrame(const BeeBusHeader& tokenHeader) {
                               "Unsupported function code, operation dropped");
     }
 
+    // Claimed up front, since the bit pulls no byte in and can be taken back
+    // in place if nothing fits; tunnels decide what they carry as they go.
     BeeBusHeader header = tokenHeader;
-    if (ready.size() + responseCount > 0) {
-        header.flags |= BEEBUS_HDR_HAS_SECTIONS;
-    }
+    _protocol.applyBulk(header);
+    header.flags |= BEEBUS_HDR_HAS_SECTIONS;
 
     uint16_t pos = BeeBusFrame::buildHeader(buffer, BEEBUS_MAX_TX_BUFFER, header);
     if (pos == 0) {
@@ -851,9 +878,15 @@ bool BeeBusIO::sendDataFrame(const BeeBusHeader& tokenHeader) {
         responsesSent++;
     }
 
+    // Then tunnels, into whatever room the frame has left: a stream has no
+    // deadline the way a request or an answer does, and on a frame of this
+    // size there is usually most of a kilobyte left over.
+    const uint16_t tunnelSections =
+        _protocol.tunnels().appendSections(buffer, pos, (uint16_t)(BEEBUS_MAX_TX_BUFFER - 2), quiet);
+
     // Nothing fitted after all, so the frame does not carry sections and must
     // not claim to. The bit pulls no byte in, so clearing it in place is safe.
-    if (sentOps.size() + responsesSent == 0) {
+    if (sentOps.size() + responsesSent + tunnelSections == 0) {
         buffer[flagsPos] &= (uint8_t)~BEEBUS_HDR_HAS_SECTIONS;
     }
 

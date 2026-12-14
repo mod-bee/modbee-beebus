@@ -388,6 +388,14 @@ void BeeBusProtocol::handleMemberLeft(uint8_t nodeID, uint8_t fromNodeID) {
 
     _operations.clearNodeOperations(nodeID);
 
+    // Its tunnels end now: nothing it was sent will be acknowledged, and
+    // retrying into its silence only delays saying so.
+    _tunnels.peerLost(nodeID);
+
+    // A transfer whose holder or peer has gone is over.
+    if (nodeID == _heardBulkHolder) _heardBulkHolder = 0;
+    if (nodeID == _ownBulkPeer) _ownBulkPeer = 0;
+
     // What it told us about its own topics goes. Its subscriptions to ours
     // stay until it restarts (a new session): a departure is only this node's
     // view, and a peer taken back as a member coming back never learns it was

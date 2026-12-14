@@ -468,6 +468,47 @@ public:
     // Bytes held by the reliable layer's tables, for heapBytes().
     size_t streamHeapBytes() const;
 
+    // --- Tunnels (BeeBusTunnel.cpp) ---
+    BeeBusTunnels& tunnels() { return _tunnels; }
+    const BeeBusTunnels& tunnels() const { return _tunnels; }
+
+    // --- Bulk mode ---
+    //
+    // A node running a bulk transfer (a gateway moving a program to a
+    // controller over a tunnel) says so in every frame it sends, naming the
+    // peer of the transfer. While that is heard, every other member stands
+    // back: it sends what it owes (acknowledgements, answers, tunnel
+    // acknowledgements) and topics marked urgent, starts nothing new, and
+    // invites nobody, so the ring's turns go to the transfer. The two ends of
+    // the transfer carry on as normal.
+    //
+    // Held for at most BEEBUS_BULK_MAX_MS, renewed by the caller while the
+    // transfer runs. Heard bulk lapses after two rotations without it, so a
+    // gateway that dies mid-transfer holds the ring for two rotations and no
+    // longer.
+    bool setBulk(uint8_t peerNode, uint32_t durationMs);
+    void clearBulk();
+
+    // Whether a bulk transfer is running on this ring, this node's own or one
+    // heard; and whose it is and with whom. 0 when none.
+    bool bulkActive() const;
+    uint8_t bulkHolder() const;
+    uint8_t bulkPeer() const;
+
+    // Whether this node is to stand back: somebody else's transfer is running
+    // and this node is neither end of it.
+    bool bulkQuiet() const;
+
+    // A frame from a member: notes BULK, or its absence from the node that
+    // was holding it.
+    void noteBulkHeader(const BeeBusHeader& header);
+
+    // Stamps BULK on a frame of ours while our own transfer runs.
+    void applyBulk(BeeBusHeader& header) const;
+
+    // How long heard bulk outlives the last frame that carried it.
+    bb_time_t bulkLapse() const;
+
     // --- Access for BeeBusAPI and BeeBusModbusHandler ---
     const BeeBusConfig& config() const { return _config; }
 
@@ -592,6 +633,21 @@ private:
     BeeBusIO* _io;
     BeeBusModbusDataMap _dataMap;
     BeeBusOperations _operations;
+
+    // --- Tunnels ---
+    BeeBusTunnels _tunnels{*this};
+
+    // --- Bulk mode ---
+    bool ownBulkActive() const;
+    bool heardBulkActive() const;
+    uint8_t _ownBulkPeer = 0;        // The peer of our own transfer, 0 when none
+    bb_time_t _ownBulkUntil = 0;
+    uint8_t _heardBulkHolder = 0;    // Whose transfer was last heard, 0 when none
+    uint8_t _heardBulkPeer = 0;
+    bb_time_t _heardBulkAt = 0;
+
+    // Turns taken afresh, for tunnel timing.
+    void noteFreshTurn();
 
     // --- Topic layer ---
     BeeBusTopicMap _topicMap;

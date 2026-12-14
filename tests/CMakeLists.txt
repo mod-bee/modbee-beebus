@@ -5,7 +5,9 @@ add_executable(beebus_tests
     test_main.cpp
     sim_bus.cpp
     test_frames.cpp
+    test_tunnel.cpp
     test_topics.cpp
+    test_bulk.cpp
 )
 target_link_libraries(beebus_tests PRIVATE beebus)
 target_include_directories(beebus_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
@@ -22,8 +24,16 @@ set(BEEBUS_TEST_NAMES
     frame_full_size_received
     frame_over_old_limit_round_trips
     ring_registers_and_topics
+    tunnel_open_refuse_close
+    tunnel_channels_run_out
+    tunnel_100k_both_ways_under_loss
+    tunnel_peer_lost
+    tunnel_flow_control
     topic_served_removed_and_served_again
     topic_lists_replaced_on_running_node
+    bulk_others_stand_back
+    bulk_lapses_and_is_capped
+    tunnel_throughput
 )
 foreach(name IN LISTS BEEBUS_TEST_NAMES)
     add_test(NAME ${name} COMMAND beebus_tests ${name})

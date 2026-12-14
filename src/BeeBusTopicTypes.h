@@ -469,6 +469,9 @@ inline const char* bb_outcomeName(uint8_t outcome) {
 // QUEUED: a peer's write is not stored into the variable; it is only handed to
 // the written handlers, which queue it for the program to take (one a scan).
 #define BEEBUS_TOPIC_L_QUEUED      0x01
+// URGENT: its publishes go out even while a bulk transfer has the ring, when
+// everything else this node would send waits for the transfer to finish.
+#define BEEBUS_TOPIC_L_URGENT      0x02
 
 // A commissioning list entry. The name is present only when the request asked
 // for it, and is "" otherwise. It points at the node's own copy, not into the

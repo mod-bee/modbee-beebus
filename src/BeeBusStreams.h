@@ -160,6 +160,10 @@ struct BeeBusServe {
     // was written or CHANGED with what it holds.
     BeeBusValidateHandler validate;
     uint16_t settleMs = 0;
+    // Publishes go out even while a bulk transfer has the ring (see
+    // setTopicUrgent). For an alarm or an interlock, not for a value that can
+    // wait the seconds a transfer takes.
+    bool urgent = false;
 };
 
 // The record a served topic keeps beside its binding.

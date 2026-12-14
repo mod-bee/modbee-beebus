@@ -141,6 +141,32 @@ struct BeeBusConfig {
     // Recommended for anything driving real outputs.
     bool enableFailSafe = false;
 
+    // --- Tunnels ---
+    //
+    // A tunnel is a reliable byte stream to one other member (see
+    // tunnelOpen). Its buffers are taken once, at begin(): tunnelChannels
+    // channels, each with tunnelBufferBytes for each direction. BEEBUS_AUTO is
+    // 4 channels of 4096 bytes on a host and 2 of 2048 on a board;
+    // BEEBUS_TUNNEL_NONE (255) has none and takes no memory, and every OPEN
+    // from a peer is refused. A buffer is 64..16384 bytes; the channels at most
+    // 32.
+    //
+    // tunnelWindow is how many segments may be unacknowledged at once, 1..16
+    // (AUTO 4). A segment is a section of up to 502 bytes, two to a frame, and
+    // the receiver's acknowledgement comes round within the rotation, so two
+    // segments keep a transfer moving on a clean line and four ride out a lost
+    // frame without stopping.
+    //
+    // rotationsTunnelResend is this node's own turns without an
+    // acknowledgement before it sends again (AUTO 2), and tunnelRetries how
+    // many such resends in a row, with nothing acknowledged between them,
+    // before the tunnel is Failed (AUTO 8).
+    uint8_t  tunnelChannels        = BEEBUS_AUTO;
+    uint16_t tunnelBufferBytes     = BEEBUS_AUTO;
+    uint8_t  tunnelWindow          = BEEBUS_AUTO;
+    uint8_t  rotationsTunnelResend = BEEBUS_AUTO;
+    uint8_t  tunnelRetries         = BEEBUS_AUTO;
+
     // How many operations and how many responses this node can have queued,
     // 1..255. The queues take this much storage once, at begin(): a slot holds
     // its payload in place (BEEBUS_MAX_PDU_BYTES), so each costs about 300

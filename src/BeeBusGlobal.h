@@ -27,6 +27,7 @@ class BeeBusModbusDataMap;
 #include "BeeBusStreams.h"        // Reliable streams, sessions, serve / bind records
 #include "BeeBusModbusFrame.h"     // Modbus PDU building and parsing
 #include "BeeBusOperations.h"     // Operation queue management
+#include "BeeBusTunnel.h"         // Reliable byte streams between two members
 #include "BeeBusModbusHandler.h"   // Modbus request processing
 #include "BeeBusFrame.h"          // BeeBus frame handling
 #include "BeeBusIO.h"             // IO operations

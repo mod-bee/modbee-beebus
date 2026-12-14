@@ -44,6 +44,13 @@ bool BeeBusProtocol::serve(uint16_t topicID, uint8_t type, void* variable,
         _topicMap.removeLocal(topicID);
         return false;
     }
+    if (terms.urgent) {
+        const uint16_t index = _topicMap.localIndex(topicID);
+        if (index != BEEBUS_TOPIC_NONE) {
+            BeeBusLocalTopic& topic = _topicMap.localAt(index);
+            topic.localFlags = (uint8_t)(topic.localFlags | BEEBUS_TOPIC_L_URGENT);
+        }
+    }
     return true;
 }
 

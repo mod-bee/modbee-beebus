@@ -90,6 +90,9 @@ void BeeBusProtocol::notePeerSession(uint8_t nodeID, uint16_t session) {
 void BeeBusProtocol::peerRestarted(uint8_t nodeID) {
     reportError(BeeBusError::MemberJoined, "Peer restarted");
 
+    // Its tunnels went with the instance that held them.
+    _tunnels.peerLost(nodeID);
+
     // What the old instance held of ours went with it, and what we held of
     // its (its subscriptions to us, its topics' sequence) describes nobody.
     // The bindings this application made stay, as on a departure.

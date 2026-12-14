@@ -114,7 +114,7 @@ bool BeeBusProtocol::prepare(const BeeBusConfig& config) {
     if (!_io) return false;
     uint8_t ops = 0, responses = 0;
     bb_queueSizes(config, ops, responses);
-    return _operations.begin(ops, responses);
+    return _operations.begin(ops, responses) && _tunnels.configure(config);
 }
 
 bool BeeBusProtocol::begin(uint8_t nodeID, BeeBusTransport* transport, const BeeBusConfig& config) {
@@ -161,6 +161,15 @@ bool BeeBusProtocol::begin(uint8_t nodeID, BeeBusTransport* transport, const Bee
         reportError(BeeBusError::Unknown, "Out of memory for the operation queues");
         return false;
     }
+
+    // The tunnels' channels and buffers, the same way: taken once (already,
+    // after prepare()), and empty, since a node starting has none open.
+    if (!_tunnels.configure(_config)) {
+        reportError(BeeBusError::Unknown, "Out of memory for the tunnels");
+        return false;
+    }
+    _ownBulkPeer = 0;
+    _heardBulkHolder = 0;
 
     // This instance's session: what tells peers it is not the one before it,
     // however quickly it came back.
@@ -211,6 +220,7 @@ void BeeBusProtocol::adoptApplication(BeeBusProtocol& from) {
     _topicGapHandler = std::move(from._topicGapHandler);
     _topicCompleteHandler = std::move(from._topicCompleteHandler);
     _topicListHandler = std::move(from._topicListHandler);
+    _tunnels.openHandler() = std::move(from._tunnels.openHandler());
 
     // The old ring's knowledge, both ways: our subscriptions there are not
     // standing on this ring yet, and its subscribers to our topics are gone.
@@ -527,7 +537,8 @@ void BeeBusProtocol::loop() {
             drainTopicBuffers();
 
             const bool haveWork = _operations.getPendingResponseCount() > 0 ||
-                                  _operations.getPendingOpCount() > 0;
+                                  _operations.getPendingOpCount() > 0 ||
+                                  _tunnels.hasWork(bulkQuiet());
 
             // The token goes to the next member by ID, except that a successor
             // whose link costs many times the rest of the ring is given it less
@@ -578,9 +589,12 @@ void BeeBusProtocol::loop() {
             // faster than the interframe gap, so it reaches here many times
             // over before the bus is free, and asking the pacing each time
             // would spend a rotation's worth of budget on every poll.
+            // And not while a bulk transfer runs: the window holds the whole
+            // ring quiet, the transfer included, and a node that wants in can
+            // wait the few seconds a transfer takes.
             if (_solicitDecision == 0) {
                 _solicitDecision = (freshTurn && !bb_gapIsEmpty(_nodeID, nextNodeID) &&
-                                    shouldSolicitThisRotation())
+                                    !bulkActive() && shouldSolicitThisRotation())
                                        ? 2 : 1;
             }
             const bool soliciting = _solicitDecision == 2;
@@ -939,6 +953,7 @@ void BeeBusProtocol::transitionToState(BeeBusState newState) {
             // retransmitted token from the next one.
             _freshTurn = !_retryingPass;
             _retryingPass = false;
+            if (_freshTurn) noteFreshTurn();
             break;
 
         default:
@@ -987,6 +1002,11 @@ void BeeBusProtocol::nodeDisconnect() {
         transitionToState(BeeBusState::Offline);
     }
     _operations.clearPendingOps();
+
+    // A tunnel is a conversation with a ring this node is leaving.
+    _tunnels.failAll();
+    _ownBulkPeer = 0;
+    _heardBulkHolder = 0;
 }
 
 void BeeBusProtocol::resumeAfterDuplicate() {
@@ -1017,4 +1037,89 @@ bool BeeBusProtocol::isConnected() const {
         return false;
     }
     return _ringMemberCount > 1;
+}
+
+// --- Tunnels and bulk mode ---
+
+void BeeBusProtocol::noteFreshTurn() {
+    // A tunnel's timeouts are counted in this node's own turns: the
+    // acknowledgement of what went out on one turn is back before the next.
+    // A node standing back for somebody else's transfer is holding its data,
+    // not losing it, so its count stands still.
+    _tunnels.tick(bulkQuiet());
+}
+
+bool BeeBusProtocol::setBulk(uint8_t peerNode, uint32_t durationMs) {
+    if (durationMs == 0) {
+        clearBulk();
+        return true;
+    }
+    if (peerNode < BEEBUS_NODE_ID_MIN || peerNode > BEEBUS_NODE_ID_MAX || peerNode == _nodeID) {
+        return false;
+    }
+    if (durationMs > BEEBUS_BULK_MAX_MS) durationMs = BEEBUS_BULK_MAX_MS;
+    _ownBulkPeer = peerNode;
+    _ownBulkUntil = bb_millis() + durationMs;
+    return true;
+}
+
+void BeeBusProtocol::clearBulk() {
+    _ownBulkPeer = 0;
+}
+
+bool BeeBusProtocol::ownBulkActive() const {
+    return _ownBulkPeer != 0 && bb_isFuture(bb_millis(), _ownBulkUntil);
+}
+
+bb_time_t BeeBusProtocol::bulkLapse() const {
+    // Measured rotations, as every other window: the holder speaks once a
+    // rotation, so this is two of its frames missed. The ring runs slower
+    // while a transfer fills it, and the observed rotation follows that.
+    const bb_time_t lapse = livenessTimeout(BEEBUS_ROTATIONS_BULK_LAPSE, BEEBUS_AUTO,
+                                            BEEBUS_ROTATIONS_BULK_LAPSE);
+    return lapse > BEEBUS_TIMING_CEILING_MS ? BEEBUS_TIMING_CEILING_MS : lapse;
+}
+
+bool BeeBusProtocol::heardBulkActive() const {
+    return _heardBulkHolder != 0 && bb_elapsed(_heardBulkAt, bb_millis()) <= bulkLapse();
+}
+
+bool BeeBusProtocol::bulkActive() const {
+    return ownBulkActive() || heardBulkActive();
+}
+
+uint8_t BeeBusProtocol::bulkHolder() const {
+    if (ownBulkActive()) return _nodeID;
+    return heardBulkActive() ? _heardBulkHolder : 0;
+}
+
+uint8_t BeeBusProtocol::bulkPeer() const {
+    if (ownBulkActive()) return _ownBulkPeer;
+    return heardBulkActive() ? _heardBulkPeer : 0;
+}
+
+bool BeeBusProtocol::bulkQuiet() const {
+    // A node running a transfer of its own does not stand back for another
+    // one: two gateways that both claim the ring carry on, and only everybody
+    // else waits.
+    if (ownBulkActive() || !heardBulkActive()) return false;
+    return _nodeID != _heardBulkPeer && _nodeID != _heardBulkHolder;
+}
+
+void BeeBusProtocol::noteBulkHeader(const BeeBusHeader& header) {
+    if (!isMember(header.srcNodeID)) return;
+    if (header.has(BEEBUS_HDR_BULK)) {
+        if (header.bulkPeer < BEEBUS_NODE_ID_MIN || header.bulkPeer > BEEBUS_NODE_ID_MAX) return;
+        _heardBulkHolder = header.srcNodeID;
+        _heardBulkPeer = header.bulkPeer;
+        _heardBulkAt = bb_millis();
+    } else if (header.srcNodeID == _heardBulkHolder) {
+        // The holder has stopped: its own frame says so, which is quicker
+        // and surer than waiting for the lapse.
+        _heardBulkHolder = 0;
+    }
+}
+
+void BeeBusProtocol::applyBulk(BeeBusHeader& header) const {
+    if (ownBulkActive()) header.bulk(_ownBulkPeer);
 }

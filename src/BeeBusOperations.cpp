@@ -333,7 +333,18 @@ void BeeBusOperations::cleanupTimedOutOperations(BeeBusProtocol& protocol) {
     // reallocate the vector out from under an iterator.
     const uint8_t retryLimit = bb_retryLimit(protocol.config().maxRetries);
 
+    // While somebody else's bulk transfer has this node standing back, what it
+    // is holding back has not been sent and so cannot have timed out: it
+    // starts its clock when it goes. What is already in flight is answered as
+    // usual and times out as usual.
+    const bool holding = protocol.bulkQuiet();
+
     for (size_t i = 0; i < _pendingOps.size();) {
+        if (holding && !_pendingOps[i].awaitingResponse && !_pendingOps[i].urgent) {
+            _pendingOps[i].timestamp = now;
+            i++;
+            continue;
+        }
         if (bb_elapsed(_pendingOps[i].timestamp, now) <= operationLimit) {
             i++;
             continue;

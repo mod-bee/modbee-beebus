@@ -44,6 +44,14 @@ BeeBusResult BeeBusProtocol::queueTopicOp(uint8_t destNodeID, uint8_t opcode,
     op.arraySize = 0;
     op.wantsAck = (delivery == BeeBusDelivery::Confirmed);
 
+    // A publish of a topic of ours marked urgent is not held back by somebody
+    // else's bulk transfer. Everything else a node starts waits for it.
+    if (opcode == BEEBUS_TOP_PUBLISH) {
+        const uint16_t local = _topicMap.localIndex(topicID);
+        op.urgent = local != BEEBUS_TOPIC_NONE &&
+                    (_topicMap.localAt(local).localFlags & BEEBUS_TOPIC_L_URGENT) != 0;
+    }
+
     // Every topic operation reports its outcome, and it is arranged here rather
     // than at each of the dozen call sites: one that forgot would leave a
     // caller waiting on a completion that never came, and nothing would say so.

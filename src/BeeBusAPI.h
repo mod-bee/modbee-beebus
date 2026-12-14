@@ -837,6 +837,120 @@ public:
     // This instance's session, which tells peers a restart apart from it.
     uint16_t session();
 
+    // Publishes of this topic go out even while somebody else's bulk transfer
+    // has the ring (see setBulk), when everything else this node would send
+    // waits. For an alarm or an interlock; a serve can say the same with
+    // BeeBusServe::urgent. False when the topic is not bound here.
+    bool setTopicUrgent(uint16_t topicID, bool urgent);
+
+    // =========================================================================
+    // TUNNELS
+    // =========================================================================
+    //
+    // A reliable, ordered byte stream to one other member: what a gateway
+    // relays an engineering tool's session through to a controller, or what
+    // moves a file. Bytes written at one end are read at the other exactly
+    // once and in order, across lost frames, or the tunnel says it Failed.
+    //
+    //     // The controller: accept tunnels for purpose 1.
+    //     plc.onTunnelOpen([](int h, uint8_t from, uint8_t purpose) {
+    //         return purpose == 1;
+    //     });
+    //
+    //     // The gateway: open one, then write and read as the session runs.
+    //     int h = gw.tunnelOpen(PLC, 1);
+    //     if (gw.tunnelState(h) == BeeBusTunnelState::Open) {
+    //         gw.tunnelWrite(h, request, length);
+    //         size_t n = gw.tunnelRead(h, reply, sizeof(reply));
+    //     }
+    //
+    // Nothing blocks. A write takes what fits in the send buffer and says how
+    // much; a read takes what has arrived. The buffers were taken at begin()
+    // (BeeBusConfig::tunnelChannels and tunnelBufferBytes), so a tunnel costs
+    // no allocation however often one is opened.
+    //
+    // A handle stays the application's until it is let go: after a tunnel has
+    // ended (Closed, Refused or Failed) its state and whatever is left to read
+    // are still there. tunnelClose() on an ended tunnel, or tunnelRelease() at
+    // any time, frees it. A handle kept after that is simply not found.
+    //
+    // Thread safety: these calls take the same lock as every other call, so a
+    // host may write from one thread while another runs loop().
+
+    // Opens a tunnel to `node` for `purpose`, a byte the other end's handler
+    // is shown. Returns a handle (>= 0), state Opening until the other end
+    // answers, or BEEBUS_TUNNEL_ERR_*: no free channel, this node or `node` not
+    // in the ring, a node ID that cannot be one, tunnels not configured.
+    // Written data is held until the tunnel opens.
+    int tunnelOpen(uint8_t node, uint8_t purpose);
+
+    // A peer is opening a tunnel to this node. Return true to accept it;
+    // `handle` is this node's end, usable at once. Without a handler every
+    // OPEN is refused. Runs inside loop(), so keep it short.
+    void onTunnelOpen(BeeBusTunnelOpenHandler handler);
+
+    // Queues as much of `data` as the send buffer has room for and returns how
+    // many bytes it took: 0 once the tunnel is closing or has ended.
+    size_t tunnelWrite(int handle, const uint8_t* data, size_t length);
+    size_t tunnelWritable(int handle) const;
+
+    // Takes up to `max` bytes that have arrived, in order. Taking them is what
+    // makes room for more: the other end never sends past what this end can
+    // hold, so a reader that does not read stalls the writer and loses nothing.
+    size_t tunnelRead(int handle, uint8_t* buffer, size_t max);
+    size_t tunnelReadable(int handle) const;
+
+    // Where the tunnel stands, who is at the other end, and what for. Free,
+    // and 0, for a handle that is not (or no longer) a tunnel.
+    BeeBusTunnelState tunnelState(int handle) const;
+    uint8_t tunnelPeer(int handle) const;
+    uint8_t tunnelPurpose(int handle) const;
+
+    // Why a Refused tunnel was refused: BEEBUS_TUN_REFUSED_BY_PEER (the
+    // handler said no), _NO_HANDLER or _NO_CHANNEL.
+    uint8_t tunnelRefuseReason(int handle) const;
+
+    // Ends a tunnel gracefully: what was written is delivered, then the other
+    // end is told, and the state becomes Closed. A full close: whatever the
+    // other end had not yet sent is discarded. On a tunnel that has already
+    // ended, frees the handle.
+    void tunnelClose(int handle);
+
+    // Frees the handle now, whatever the tunnel's state. A tunnel still
+    // running is reset: the other end sees Failed, and unsent data is dropped.
+    void tunnelRelease(int handle);
+
+    // Times this node has gone back and sent a tunnel's unacknowledged data
+    // again, across every tunnel, as a running total. A link losing frames
+    // shows here before anything fails.
+    uint32_t tunnelRetransmissions() const;
+
+    // =========================================================================
+    // BULK MODE
+    // =========================================================================
+    //
+    // For the node running a transfer that wants the ring to itself for a
+    // while: a gateway moving a program to a controller through a tunnel.
+    // While set, every frame this node sends says so, naming `peerNode`, and
+    // every other member stands back: it sends only what it owes
+    // (acknowledgements, answers) and urgent topics, starts no new operations
+    // and invites no new members. The two ends of the transfer carry on as
+    // normal. What the others hold back waits in their queues, not ageing.
+    //
+    // `durationMs` is capped at BEEBUS_BULK_MAX_MS (30 s); renew it while the
+    // transfer runs. 0, or clearBulk(), ends it at once. The other members let
+    // it go two rotations after they last heard it, so a gateway that dies
+    // mid-transfer holds the ring for two rotations and no longer. False for a
+    // peer that cannot be one (0, 255, this node) or before begin().
+    bool setBulk(uint8_t peerNode, uint32_t durationMs);
+    void clearBulk();
+
+    // Whether a bulk transfer has the ring, this node's or one heard, and
+    // whose it is and with whom (0 when none).
+    bool bulkActive() const;
+    uint8_t bulkHolder() const;
+    uint8_t bulkPeer() const;
+
     // --- Utility and status functions ---
 
     // Operations status
