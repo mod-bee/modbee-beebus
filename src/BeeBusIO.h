@@ -88,6 +88,22 @@ public:
     // Microseconds since the last byte arrived.
     bb_time_t silenceUs() const;
 
+    // How long the last frame this node sent occupies the line, in
+    // milliseconds rounded up; zero where the line rate is unknown. A write
+    // returns once the bytes are queued, not once they are out, so a timer
+    // started at the write has this much of the line still to wait out before
+    // anyone can answer. A full frame at 115200 baud is most of 100 ms.
+    bb_time_t lastTxAirMs() const { return _lastTxAirMs; }
+
+    // The longest any frame can occupy the line, in milliseconds rounded up.
+    bb_time_t maxFrameAirMs() const;
+
+    // A frame is arriving right now: an opening flag has been seen, bytes have
+    // followed it and they are still coming. What it is is not known until its
+    // closing flag, so a timer that something on the wire may satisfy waits
+    // for that rather than expiring in the middle of the answer.
+    bool receivingFrame() const;
+
     // --- Statistics ---
     void resetStatistics();
     BeeBusIOStats getStatistics();
@@ -117,6 +133,7 @@ private:
     uint16_t _lastTxCrc;
     uint16_t _lastTxLen;
     bb_time_t _lastTxAt;
+    bb_time_t _lastTxAirMs = 0;
 
     // Set when a frame has been received and acted on, cleared by whoever acts
     // on the gap it left behind.

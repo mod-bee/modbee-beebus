@@ -33,7 +33,7 @@ namespace sim {
 // Simulated time in nanoseconds since the test began. One per process, like
 // the library's clock source.
 uint64_t& nowNs();
-void installClock();
+void installClock(uint64_t seed);
 void advanceUs(uint64_t us);
 
 // Deterministic, so a failing run can be replayed.
@@ -79,14 +79,17 @@ public:
     uint64_t bytesCarried = 0;
     uint64_t framesCarried = 0;
     uint64_t framesDamaged = 0;     // Receptions spoiled by injected loss
-    uint64_t overlaps = 0;          // Starts while the line was still busy
+    uint64_t collisions = 0;        // Two senders on the line at once
     uint64_t busyNs = 0;            // Time the line spent carrying bytes
 
 private:
     uint32_t _bps;
     double _loss = 0.0;
     Rng _rng;
-    uint64_t _busyUntilNs = 0;
+    // The transmission that ends last, and whose it is. A sender's own frames
+    // queue behind each other as a UART's do; another sender's collide.
+    const SimTransport* _lastFrom = nullptr;
+    uint64_t _lastEndNs = 0;
     std::vector<SimTransport*> _taps;
 };
 
@@ -122,9 +125,28 @@ public:
     }
     bool muted() const { return _muted; }
 
+    // In time order, since two colliding transmissions interleave.
     void deliver(uint64_t atNs, uint8_t byte) {
-        if (!_muted) _rx.push_back(Arrival{atNs, byte});
+        if (_muted) return;
+        if (_rx.empty() || _rx.back().atNs <= atNs) {
+            _rx.push_back(Arrival{atNs, byte});
+            return;
+        }
+        auto at = _rx.end();
+        while (at != _rx.begin() && (at - 1)->atNs > atNs) --at;
+        _rx.insert(at, Arrival{atNs, byte});
     }
+
+    // Spoils whatever arrives inside [fromNs, toNs): the receiver's view of
+    // two transmitters driving the line at once.
+    void garble(uint64_t fromNs, uint64_t toNs, Rng& rng) {
+        for (Arrival& a : _rx) {
+            if (a.atNs >= fromNs && a.atNs < toNs) a.byte = (uint8_t)rng.next();
+        }
+    }
+
+    // When this transmitter's own queued bytes have all gone out.
+    uint64_t txBusyUntilNs = 0;
 
 private:
     struct Arrival {

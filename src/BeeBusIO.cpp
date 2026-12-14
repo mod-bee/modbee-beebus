@@ -254,7 +254,8 @@ void BeeBusIO::processCompleteFrame() {
     }
 
     // Everything the frame says about who is taking part in which ring.
-    _protocol.observeFrame(header);
+    _protocol.observeFrame(
+        header, (bb_time_t)(((uint64_t)(_processingBufferLen + 1) * lineByteTimeUs()) / 1000));
 
     // Sections first: they are the time critical part, because several nodes
     // acting on one frame is what keeps their outputs in step.
@@ -1014,6 +1015,7 @@ bool BeeBusIO::sendFrame(const uint8_t* buffer, uint16_t length) {
     size_t bytesWritten = _transport->write(_txWireBuffer, wireLen);
 
     if (bytesWritten == wireLen) {
+        _lastTxAirMs = (bb_time_t)(((uint64_t)wireLen * lineByteTimeUs() + 999) / 1000);
         incrementFrameSent();
         BEEBUS_DEBUG_FRAME(BEEBUS_FRAME_TX, buffer, length);
         return true;
@@ -1159,6 +1161,16 @@ bb_time_t BeeBusIO::effectiveGapUs() const {
 
 bb_time_t BeeBusIO::silenceUs() const {
     return bb_elapsed(_lastBusActivityUs, bb_micros());
+}
+
+bb_time_t BeeBusIO::maxFrameAirMs() const {
+    return (bb_time_t)(((uint64_t)BEEBUS_MAX_WIRE_FRAME * lineByteTimeUs() + 999) / 1000);
+}
+
+bool BeeBusIO::receivingFrame() const {
+    // Bytes past the opening flag, and the last of them recent: a frame that
+    // stopped arriving is not going to finish and is no reason to wait.
+    return _inFrame && _primaryRxPos > 1 && silenceUs() < effectiveGapUs();
 }
 
 // --- Transmission utilities ---

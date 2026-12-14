@@ -18,8 +18,13 @@ namespace {
 bb_time_t simMillis() { return (bb_time_t)(nowNs() / 1000000ull); }
 bb_time_t simMicros() { return (bb_time_t)(nowNs() / 1000ull); }
 
-uint32_t simEntropy() {
+uint32_t& entropyState() {
     static uint32_t state = 0x2545F491u;
+    return state;
+}
+
+uint32_t simEntropy() {
+    uint32_t& state = entropyState();
     state ^= state << 13;
     state ^= state >> 17;
     state ^= state << 5;
@@ -28,7 +33,11 @@ uint32_t simEntropy() {
 
 } // namespace
 
-void installClock() {
+void installClock(uint64_t seed) {
+    // Every network starts the library's randomness from its own seed, so a
+    // test sees the same run whether it runs alone or after others.
+    uint32_t state = (uint32_t)(seed ^ (seed >> 32)) * 2654435761u;
+    entropyState() = state ? state : 0x2545F491u;
     bb_setClockSource(&simMillis, &simMicros);
     bb_setEntropySource(&simEntropy);
 }
@@ -52,12 +61,27 @@ size_t SimMedium::transmit(SimTransport* from, const uint8_t* data, size_t lengt
     // Ten bits a byte: start, eight data, stop.
     const uint64_t byteNs = _bps ? (10ull * 1000000000ull) / _bps : 0;
 
+    // Behind this sender's own bytes still going out, as a UART queues them.
     uint64_t start = now;
-    if (_busyUntilNs > now) {
-        overlaps++;
-        start = _busyUntilNs;
+    if (from->txBusyUntilNs > start) start = from->txBusyUntilNs;
+    const uint64_t end = start + byteNs * length;
+    from->txBusyUntilNs = end;
+
+    // Another sender still on the line: on a shared pair neither frame
+    // survives where the two overlap. Nodes listen before they talk, so this
+    // is two that started together, or one that did not hear the other.
+    uint64_t garbleFrom = 0;
+    uint64_t garbleTo = 0;
+    if (_lastFrom != nullptr && _lastFrom != from && _lastEndNs > start) {
+        collisions++;
+        garbleFrom = start;
+        garbleTo = _lastEndNs < end ? _lastEndNs : end;
     }
-    _busyUntilNs = start + byteNs * length;
+    if (end >= _lastEndNs) {
+        _lastEndNs = end;
+        _lastFrom = from;
+    }
+
     busyNs += byteNs * length;
     bytesCarried += length;
     framesCarried++;
@@ -79,6 +103,7 @@ size_t SimMedium::transmit(SimTransport* from, const uint8_t* data, size_t lengt
             const uint8_t byte = i == damageAt ? (uint8_t)(data[i] ^ damage) : data[i];
             tap->deliver(start + byteNs * (i + 1), byte);
         }
+        if (garbleTo > garbleFrom) tap->garble(garbleFrom, garbleTo + byteNs, _rng);
     }
     return length;
 }
@@ -105,7 +130,7 @@ int SimTransport::read() {
 // --- Network ---
 
 SimNetwork::SimNetwork(uint32_t bitsPerSecond, uint64_t seed) : medium(bitsPerSecond) {
-    installClock();
+    installClock(seed);
     medium.seed(seed);
 }
 

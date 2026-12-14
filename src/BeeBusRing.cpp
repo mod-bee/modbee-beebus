@@ -17,7 +17,8 @@ bool BeeBusProtocol::isMember(uint8_t nodeID) const {
     return false;
 }
 
-void BeeBusProtocol::observeFrame(const BeeBusHeader& header) {
+void BeeBusProtocol::observeFrame(const BeeBusHeader& header, bb_time_t airMs) {
+    _lastFrameAirMs = airMs;
     const uint8_t src = header.srcNodeID;
     const uint8_t next = header.successorID;
 
@@ -58,7 +59,11 @@ void BeeBusProtocol::observeFrame(const BeeBusHeader& header) {
             // node, so a hop between two other members is as measurable here as
             // one of our own, and timing all of them is what gives each node
             // the same picture of the ring rather than of its own corner.
-            _hopTiming.addSample(src, hop);
+            // Less the line time of its frame: per peer, a hop is how long it
+            // takes to answer (see _lastFrameAirMs). The pooled estimate keeps
+            // it, since what it bounds (copies, response windows) waits
+            // through whole frames.
+            _hopTiming.addSample(src, hop > airMs ? hop - airMs : 0);
         }
     }
     _hopSuccessor = 0;
@@ -509,6 +514,7 @@ void BeeBusProtocol::handleTokenReceived(uint8_t fromNodeID, bool addressedToUs)
     if (_state == BeeBusState::PassingToken) {
         _tokenConfirmed = true;
         _confirmedBy = fromNodeID;
+        _confirmAirMs = _lastFrameAirMs;
         _tokenRetryCount = 0;
     }
 }
@@ -613,7 +619,23 @@ void BeeBusProtocol::noteTokenAcquired() {
 
         // Only an uninterrupted one counts towards how fast it can go.
         if (_rotationSampleValid) {
+            const bool wasReady = _rotationTiming.isReady();
             _rotationTiming.addSample(sample);
+
+            // The observed rotations taken before there was any clean one to
+            // bound them were the ring being built: a lone node's solicitation
+            // windows, joins, reclaims. Smoothing that out at one sample per
+            // rotation takes dozens of rotations, and a ring that is busy from
+            // the start (a gateway opening a tunnel the moment it joins) has
+            // rotations of a large fraction of a second, so for many seconds
+            // every liveness window derived from it is minutes long and a node
+            // that falls silent is never let go. So the first clean estimate
+            // also restarts an observed one it would have bounded.
+            if (!wasReady && _rotationTiming.isReady() &&
+                _observedRotation.timeout(timingFloor()) >
+                    _rotationTiming.timeout(timingFloor()) * BEEBUS_OBSERVED_ROTATION_BOUND) {
+                _observedRotation = _rotationTiming;
+            }
         }
     }
 

@@ -82,7 +82,8 @@ public:
 
     // Applies everything learnt from a frame this node did not send: another
     // ring on the bus, who is taking part in ours, and when each was last heard.
-    void observeFrame(const BeeBusHeader& header);
+    // `airMs` is how long the frame took to arrive, the line time of its bytes.
+    void observeFrame(const BeeBusHeader& header, bb_time_t airMs = 0);
 
     // A token has just been handed to nodeID, by us or by anybody. Opens the hop
     // being timed; the successor's next frame closes it.
@@ -732,6 +733,15 @@ private:
     // Who ended the pass. Any member transmitting releases this node from
     // PassingToken; only the successor's own frame times the link to it.
     uint8_t _confirmedBy;
+
+    // Line time of the frame observeFrame() saw last, and of the one that
+    // confirmed the pending pass. A hop timed per peer is the peer's
+    // turnaround: how long its frame took to arrive is how much it had to
+    // say, not how slowly it answers, and a peer carrying a tunnel's full
+    // frames would otherwise look like a slow link the ring should visit
+    // less often (successorVisitInterval) and be starved of turns.
+    bb_time_t _lastFrameAirMs = 0;
+    bb_time_t _confirmAirMs = 0;
     uint8_t _pendingSuccessor;
     uint8_t _tokenRetryCount;
     uint16_t _passesWithoutTurn;

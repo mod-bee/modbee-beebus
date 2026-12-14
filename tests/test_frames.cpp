@@ -156,6 +156,7 @@ BB_TEST(ring_registers_and_topics) {
     BeeBusAPI& c = net.add(9);
     REQUIRE(net.formRing());
     CHECK_EQ(a.getMemberCount(), 3);
+    const uint64_t collisionsFormed = net.medium.collisions;
 
     int16_t holding = 0;
     CHECK(b.addHreg(40, &holding));
@@ -176,6 +177,7 @@ BB_TEST(ring_registers_and_topics) {
                        5000));
     published = 2.5f;
     CHECK(net.runUntil([&]() { return seen == 2.5f; }, 5000));
-    CHECK_EQ(net.medium.overlaps, (uint64_t)0);
+    // Once formed, one frame at a time: nobody talks over anybody.
+    CHECK_EQ(net.medium.collisions, collisionsFormed);
     NOTE("rotation %u ms with three nodes at 115200", (unsigned)a.getRotationTime());
 }

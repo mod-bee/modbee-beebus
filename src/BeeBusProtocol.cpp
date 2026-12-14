@@ -616,8 +616,11 @@ void BeeBusProtocol::loop() {
             _freshTurn = false;
 
             // Our own frames never come back to us, so the hop we have just
-            // opened has to be stamped here rather than in observeFrame.
-            noteHopStart(nextNodeID, soliciting ? window : 0);
+            // opened has to be stamped here rather than in observeFrame. It
+            // opens when our frame has finished going out, as it does for a
+            // node hearing it, so it is timed the same from here as from
+            // anywhere else on the bus.
+            noteHopStart(nextNodeID, (soliciting ? window : 0) + _io->lastTxAirMs());
 
             if (soliciting) {
                 // The stated window and not the computed one: what the gap was
@@ -669,6 +672,19 @@ void BeeBusProtocol::loop() {
                 // it rather than discarding the sample, or the one node that
                 // owns a gap worth soliciting is never timed.
                 bb_time_t dwell = bb_elapsed(_stateEntryTime, now);
+
+                // Less our own frame's time on the line, which the timer
+                // started under and which says nothing about the successor:
+                // it ranges from one control frame to a full data frame, and
+                // left in, a hop timed after a token frame expires every pass
+                // that carries data.
+                const bb_time_t ownAir = _io->lastTxAirMs();
+                dwell = dwell > ownAir ? dwell - ownAir : 0;
+
+                // And less the answer's, for the same reason: the hop is the
+                // successor's turnaround, whatever it had to say.
+                dwell = dwell > _confirmAirMs ? dwell - _confirmAirMs : 0;
+
                 if (_passCarriedSolicit) {
                     const bb_time_t window = _statedWindowMs;
                     dwell = dwell > window ? dwell - window : 0;
@@ -722,7 +738,19 @@ void BeeBusProtocol::loop() {
                                        (uint32_t)_passFloor,
                                    allowance * bb_setting<uint8_t>(_config.retrySpreadPercent, BEEBUS_RETRY_SPREAD_PERCENT) / 100);
 
-            if (bb_elapsed(_stateEntryTime, now) <= allowance) {
+            // Counted from when our frame has finished going out, which the
+            // write only queued: nobody can answer a frame still on the line.
+            const bb_time_t waited = bb_elapsed(_stateEntryTime, now);
+            const bb_time_t ownAir = _io->lastTxAirMs();
+            if (waited <= allowance + ownAir) {
+                break;
+            }
+
+            // A frame arriving now may be the answer, and is judged when it
+            // ends. Bounded by the longest a frame can last, so a line that
+            // never goes quiet cannot hold the pass open.
+            if (_io->receivingFrame() &&
+                waited <= allowance + ownAir + _io->maxFrameAirMs()) {
                 break;
             }
 
@@ -803,7 +831,7 @@ void BeeBusProtocol::loop() {
                         _pendingSuccessor = skipTo;
                         _tokenRetryCount = 0;
                         _stateEntryTime = bb_millis();
-                        noteHopStart(skipTo);
+                        noteHopStart(skipTo, _io->lastTxAirMs());
                     }
                     break;
                 }
