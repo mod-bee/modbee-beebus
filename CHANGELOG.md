@@ -54,6 +54,17 @@ sections and the `BULK` header byte mean nothing to it.
   rotations seen while the ring formed would otherwise keep every liveness
   window minutes long, so a node that falls silent is let go in a few
   rotations on a ring that was busy from the start.
+- A node's first turn after it joins is not timed as a rotation. Timed from
+  when it began listening, it made every liveness window derived from the
+  observed rotation about a minute long for a while after the ring formed.
+- A successor never timed is retried only while it is still within the
+  membership window. One that died before its first hop was measured was
+  retried for ever, and the ring stopped behind it.
+- A tunnel opened to a node the moment it is back after a restart is not ended
+  when the restart is noticed: `OPEN` and `OPEN_OK` carry the sender's session,
+  so the restart is known before the tunnel is set up, and a restart spares
+  our own `OPEN`s not yet answered.
+- The frame debug decoder shows the `BULK` byte and its peer.
 - `removeTopic()` on a served topic unserves it; the same id could not be
   served again before.
 - A topic taken down and put back under the same id and type keeps its

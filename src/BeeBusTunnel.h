@@ -40,8 +40,8 @@
 
 #define BEEBUS_TUN_KIND_MASK         0x07
 #define BEEBUS_TUN_DATA              0   // Bytes, or none: an acknowledgement alone
-#define BEEBUS_TUN_OPEN              1   // DATA is one byte: the purpose
-#define BEEBUS_TUN_OPEN_OK           2   // The tunnel is accepted
+#define BEEBUS_TUN_OPEN              1   // DATA: the purpose, then the sender's session (u16)
+#define BEEBUS_TUN_OPEN_OK           2   // Accepted; DATA: the sender's session (u16)
 #define BEEBUS_TUN_REFUSE            3   // DATA is one byte: why (BEEBUS_TUN_REFUSED_*)
 #define BEEBUS_TUN_CLOSE             4   // Everything before SEQ was the last of it
 #define BEEBUS_TUN_RESET             5   // No such tunnel here, or it was abandoned
@@ -175,6 +175,10 @@ public:
     // A peer left the ring or restarted: its tunnels fail now, not after the
     // retries run out.
     void peerLost(uint8_t node);
+
+    // The node restarted (a new session): its tunnels with the old instance
+    // fail, and OPENs of ours it had not answered wait for the new one.
+    void peerRestarted(uint8_t node);
 
     // This node left the ring: every tunnel fails.
     void failAll();

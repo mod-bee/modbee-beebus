@@ -241,11 +241,16 @@
             return;
         }
 
+        // Bulk only when the frame claims it, with the peer the byte names.
+        char bulk[16] = "";
+        if (header.has(BEEBUS_HDR_BULK)) {
+            snprintf(bulk, sizeof(bulk), ", Bulk:%d", header.bulkPeer);
+        }
         snprintf(output, outputSize,
-            "Header: SRC:%d, Next:%d, Flags:%02X, Round:%d, Window:%d, Joined:%d, Left:%d\n",
+            "Header: SRC:%d, Next:%d, Flags:%02X, Round:%d, Window:%d, Joined:%d, Left:%d%s\n",
             header.srcNodeID, header.successorID, header.flags,
             header.solicitRound, header.solicitWindow,
-            header.joinedNodeID, header.leftNodeID);
+            header.joinedNodeID, header.leftNodeID, bulk);
     }
 
     void BeeBusDebug::decodeModbusSections(const uint8_t* frame, uint16_t length, char* output, size_t outputSize) {

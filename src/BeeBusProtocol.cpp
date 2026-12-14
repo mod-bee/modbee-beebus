@@ -132,7 +132,8 @@ bool BeeBusProtocol::begin(uint8_t nodeID, BeeBusTransport* transport, const Bee
 
     const bb_time_t now = bb_millis();
     noteHeardFrom(_nodeID);
-    _lastTokenSeen = now;
+    // No rotation to measure the first turn against (see resetJoiningState).
+    _lastTokenSeen = 0;
     _lastHeldToken = now;
 
     if (!_io) {
@@ -804,9 +805,11 @@ void BeeBusProtocol::loop() {
             // never been timed: its allowance was a guess, and on a link where
             // one hop costs most of a second it expires while the answer is
             // still in the air. Keep retransmitting and let silence, not
-            // retries, decide membership.
+            // retries, decide membership. Silence still decides it for the
+            // untimed peer: one that died before its first hop was measured
+            // is otherwise retried for ever, and the ring stops with it.
             if (isMemberResponsive(_pendingSuccessor) ||
-                !hasHopSample(_pendingSuccessor)) {
+                (!hasHopSample(_pendingSuccessor) && isMemberAlive(_pendingSuccessor))) {
                 _tokenRetryCount = 0;
                 BEEBUS_DEBUG_PROTOCOL("TOKEN: Node %d missed the token but is still heard from",
                     _pendingSuccessor);

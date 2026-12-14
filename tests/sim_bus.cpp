@@ -13,10 +13,18 @@ uint64_t& nowNs() {
     return now;
 }
 
+uint64_t& clockShiftNs() {
+    static uint64_t shift = 0;
+    return shift;
+}
+
 namespace {
 
-bb_time_t simMillis() { return (bb_time_t)(nowNs() / 1000000ull); }
-bb_time_t simMicros() { return (bb_time_t)(nowNs() / 1000ull); }
+// What the node being run reads: the medium's time, less when its process
+// started if it has a clock of its own (see SimNetwork::start).
+uint64_t localNs() { return nowNs() - clockShiftNs(); }
+bb_time_t simMillis() { return (bb_time_t)(localNs() / 1000000ull); }
+bb_time_t simMicros() { return (bb_time_t)(localNs() / 1000ull); }
 
 uint32_t& entropyState() {
     static uint32_t state = 0x2545F491u;
@@ -150,6 +158,35 @@ BeeBusAPI& SimNetwork::add(uint8_t nodeID, const BeeBusConfig& config) {
     return *_nodes.back()->api;
 }
 
+void SimNetwork::kill(size_t index) {
+    Node& n = *_nodes[index];
+    n.transport->setMuted(true);
+    n.killedId = n.api->getNodeID();
+    n.api.reset(new BeeBusAPI());   // Not begun: loop() does nothing
+}
+
+BeeBusAPI& SimNetwork::start(size_t index, const BeeBusConfig& config) {
+    Node& n = *_nodes[index];
+    n.transport->setMuted(false);
+    // A process started afresh: its clock begins at zero, as a host's steady
+    // clock or a board's millis() does, rather than where the others are. Zero
+    // itself included, which the library must not read as "never".
+    n.clockShiftNs = nowNs();
+    n.api.reset(new BeeBusAPI());
+    as(index, [&]() {
+        n.api->begin(n.transport.get(), n.killedId, config);
+        n.api->connect();
+    });
+    return *n.api;
+}
+
+void SimNetwork::as(size_t index, const std::function<void()>& fn) {
+    const uint64_t saved = clockShiftNs();
+    clockShiftNs() = _nodes[index]->clockShiftNs;
+    fn();
+    clockShiftNs() = saved;
+}
+
 BeeBusAPI* SimNetwork::byId(uint8_t nodeID) {
     for (auto& n : _nodes) {
         if (n->api->getNodeID() == nodeID) return n->api.get();
@@ -158,7 +195,11 @@ BeeBusAPI* SimNetwork::byId(uint8_t nodeID) {
 }
 
 void SimNetwork::step() {
-    for (auto& n : _nodes) n->api->loop();
+    for (auto& n : _nodes) {
+        clockShiftNs() = n->clockShiftNs;
+        n->api->loop();
+        clockShiftNs() = 0;
+    }
     if (onStep) onStep();
     advanceUs(stepUs);
 }

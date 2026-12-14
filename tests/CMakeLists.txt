@@ -23,14 +23,19 @@ set(BEEBUS_TEST_NAMES
     frame_codec_two_large_sections
     frame_full_size_received
     frame_over_old_limit_round_trips
+    frame_debug_shows_bulk
     ring_registers_and_topics
+    ring_member_lost_soon_after_forming
     tunnel_open_refuse_close
     tunnel_channels_run_out
     tunnel_100k_both_ways_under_loss
     tunnel_peer_lost
+    tunnel_to_restarted_node
     tunnel_flow_control
     topic_served_removed_and_served_again
     topic_lists_replaced_on_running_node
+    topic_subscriber_restarts
+    topic_flows_after_bulk
     bulk_others_stand_back
     bulk_lapses_and_is_capped
     tunnel_throughput

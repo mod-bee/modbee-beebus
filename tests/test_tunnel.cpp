@@ -296,6 +296,69 @@ BB_TEST(tunnel_peer_lost) {
     net.onStep = nullptr;
 }
 
+// A node that restarts: its tunnels with the old instance end, and one
+// opened to it the moment it is back (as a gateway does) opens with the new
+// instance, and is not ended when the restart is noticed some turns later.
+BB_TEST(tunnel_to_restarted_node) {
+    SimNetwork net(115200, 5);
+    BeeBusAPI& gw = net.add(1);
+    net.add(2);
+    net.add(3);
+    REQUIRE(net.formRing());
+    net.node(2).onTunnelOpen([](int, uint8_t, uint8_t) { return true; });
+
+    const int before = gw.tunnelOpen(3, 1);
+    REQUIRE(before >= 0);
+    REQUIRE(net.runUntil([&]() { return stateIs(gw, before, BeeBusTunnelState::Open); }, 2000));
+
+    // Gone without a word and back before the ring has noticed: the restart
+    // is the only news, and it ends the tunnel with the old instance.
+    net.kill(2);
+    net.runMs(20);
+    BeeBusAPI& back = net.start(2);
+    int accepted = -1;
+    net.as(2, [&]() {
+        back.onTunnelOpen([&](int h, uint8_t, uint8_t) {
+            accepted = h;
+            return true;
+        });
+    });
+    CHECK(net.runUntil([&]() { return stateIs(gw, before, BeeBusTunnelState::Failed); }, 5000));
+    gw.tunnelRelease(before);
+
+    // Removed and back: opened to the moment it is in the ring again, which
+    // is before its first turns have said who it is now.
+    CHECK(net.runUntil([&]() { return back.isConnected() && gw.getMemberCount() == 3; }, 10000));
+    net.runMs(500);
+    net.kill(2);
+    CHECK(net.runUntil([&]() { return gw.getMemberCount() == 2; }, 5000));
+    BeeBusAPI& again = net.start(2);
+    accepted = -1;
+    net.as(2, [&]() {
+        again.onTunnelOpen([&](int h, uint8_t, uint8_t) {
+            accepted = h;
+            return true;
+        });
+    });
+    REQUIRE(net.runUntil([&]() { return again.isConnected(); }, 10000));
+    const int after = gw.tunnelOpen(3, 1);
+    REQUIRE(after >= 0);
+    CHECK(net.runUntil([&]() { return stateIs(gw, after, BeeBusTunnelState::Open); }, 3000));
+    net.runMs(500);   // Past the new instance's announcements of itself
+    CHECK(stateIs(gw, after, BeeBusTunnelState::Open));
+    REQUIRE(accepted >= 0);
+
+    const uint8_t hello[5] = {'h', 'e', 'l', 'l', 'o'};
+    CHECK_EQ(gw.tunnelWrite(after, hello, sizeof(hello)), sizeof(hello));
+    uint8_t got[8] = {};
+    size_t n = 0;
+    CHECK(net.runUntil([&]() {
+        net.as(2, [&]() { n += again.tunnelRead(accepted, got + n, sizeof(got) - n); });
+        return n == sizeof(hello);
+    }, 2000));
+    CHECK(std::memcmp(got, hello, sizeof(hello)) == 0);
+}
+
 // A reader that does not read stalls the writer, and nothing is lost: once it
 // reads again every byte arrives, in order.
 BB_TEST(tunnel_flow_control) {

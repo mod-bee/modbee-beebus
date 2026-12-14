@@ -147,6 +147,35 @@ BB_TEST(frame_over_old_limit_round_trips) {
     NOTE("largest frame from the writer: %zu bytes, %zu sections", largest, largestSections);
 }
 
+// The debug decoder names the bulk byte and its peer, and only when the
+// frame claims one.
+BB_TEST(frame_debug_shows_bulk) {
+#ifdef DISABLE_BEEBUS_DEBUG
+    NOTE("debug compiled out");
+#else
+    uint8_t frame[64];
+    BeeBusHeader header;
+    header.srcNodeID = 1;
+    header.successorID = 2;
+    header.bulk(3);
+    uint16_t pos = BeeBusFrame::buildHeader(frame, sizeof(frame), header);
+    REQUIRE(pos == BEEBUS_HDR_FIXED_LEN + 1);
+    uint16_t length = BeeBusFrame::finish(frame, sizeof(frame), pos);
+    REQUIRE(length != 0);
+    char text[512];
+    g_beebusDebug.analyzeFrame(frame, length, text, sizeof(text));
+    CHECK(std::strstr(text, "Bulk:3") != nullptr);
+
+    header = BeeBusHeader();
+    header.srcNodeID = 1;
+    header.successorID = 2;
+    pos = BeeBusFrame::buildHeader(frame, sizeof(frame), header);
+    length = BeeBusFrame::finish(frame, sizeof(frame), pos);
+    g_beebusDebug.analyzeFrame(frame, length, text, sizeof(text));
+    CHECK(std::strstr(text, "Bulk") == nullptr);
+#endif
+}
+
 // What the ring did before this release still works on the larger frames:
 // three nodes form a ring, registers are read and written, topics published.
 BB_TEST(ring_registers_and_topics) {
@@ -180,4 +209,31 @@ BB_TEST(ring_registers_and_topics) {
     // Once formed, one frame at a time: nobody talks over anybody.
     CHECK_EQ(net.medium.collisions, collisionsFormed);
     NOTE("rotation %u ms with three nodes at 115200", (unsigned)a.getRotationTime());
+}
+
+// A member that dies just after the ring formed, before the ring has timed
+// it or measured many rotations, is let go within the membership window, and
+// the others carry on. The first turn after joining used to be timed from
+// when the node began listening, which made the liveness windows a minute
+// long, and an untimed successor was retried for ever: the ring stopped.
+BB_TEST(ring_member_lost_soon_after_forming) {
+    SimNetwork net(115200, 7);
+    BeeBusAPI& a = net.add(1);
+    BeeBusAPI& b = net.add(2);
+    net.add(3);
+    REQUIRE(net.formRing());
+
+    net.kill(2);
+    const uint64_t killedAt = net.nowMs();
+    CHECK(net.runUntil([&]() { return a.getMemberCount() == 2 && b.getMemberCount() == 2; },
+                       20000));
+    const uint64_t after = net.nowMs() - killedAt;
+    NOTE("a member lost as the ring formed was let go after %u ms", (unsigned)after);
+    CHECK(after < 8000);
+
+    // And the two left go on working together.
+    int16_t value = 0;
+    REQUIRE(b.addHreg(10, &value));
+    CHECK(bb_accepted(a.writeHreg(2, 10, (int16_t)42)));
+    CHECK(net.runUntil([&]() { return value == 42; }, 2000));
 }

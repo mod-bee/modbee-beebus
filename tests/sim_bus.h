@@ -33,6 +33,8 @@ namespace sim {
 // Simulated time in nanoseconds since the test began. One per process, like
 // the library's clock source.
 uint64_t& nowNs();
+// What is subtracted from it for the node being run (see SimNetwork::start).
+uint64_t& clockShiftNs();
 void installClock(uint64_t seed);
 void advanceUs(uint64_t us);
 
@@ -171,6 +173,19 @@ public:
     BeeBusAPI& add(uint8_t nodeID, const BeeBusConfig& config = BeeBusConfig());
     BeeBusAPI& node(size_t index) { return *_nodes[index]->api; }
     BeeBusAPI* byId(uint8_t nodeID);
+
+    // kill: the node at `index` dies without a word, as a process killed or a
+    // board losing power does (its transmitter is cut first, so nothing it
+    // does while being torn down reaches the line). start: a fresh node takes
+    // its place on the same transport with the same id, as the process run
+    // again, its clock starting from zero; returns it. References to the old
+    // node are not valid after kill.
+    void kill(size_t index);
+    BeeBusAPI& start(size_t index, const BeeBusConfig& config = BeeBusConfig());
+
+    // Runs `fn` on the clock of the node at `index`: what the test does to a
+    // restarted node, it does at that node's time.
+    void as(size_t index, const std::function<void()>& fn);
     SimTransport& transport(size_t index) { return *_nodes[index]->transport; }
     size_t size() const { return _nodes.size(); }
 
@@ -196,6 +211,8 @@ private:
     struct Node {
         std::unique_ptr<SimTransport> transport;
         std::unique_ptr<BeeBusAPI> api;
+        uint8_t killedId = 0;
+        uint64_t clockShiftNs = 0;   // Its clock reads zero at this medium time
     };
     std::vector<std::unique_ptr<Node>> _nodes;
 };

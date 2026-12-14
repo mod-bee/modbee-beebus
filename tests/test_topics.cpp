@@ -1,5 +1,6 @@
 // Topics taken down and put back on a running node: what an application does
-// when a new configuration replaces the old one without leaving the ring.
+// when a new configuration replaces the old one without leaving the ring. And
+// a subscriber that dies without a word and starts again.
 
 #include "check.h"
 #include "sim_bus.h"
@@ -124,4 +125,170 @@ BB_TEST(topic_lists_replaced_on_running_node) {
          (unsigned)(net.nowMs() - changedAt));
     CHECK_EQ(b.bindState(1, 1007), BeeBusBindState::InSync);
     delete replacement;
+}
+
+namespace {
+
+struct Restart {
+    bool removed = false;         // Back after the ring dropped it, not before it noticed
+    bool bulk = false;            // A transfer to it under way when it died
+    bool subscribeLate = false;   // Subscribed once back in the ring, not at start
+    BeeBusQoS qos = BeeBusQoS::Live;
+    uint64_t seed = 1;
+};
+
+// Node 2 serves a counter that changes every cycle; node 3 subscribes to it,
+// dies without a word (no LEFT) and starts again as a new process: the same
+// id and the same lists, its clock from zero. Node 1 is a gateway with a
+// transfer to node 3 in bulk mode when it died, ended once the tunnel fails.
+void subscriberRestarts(const Restart& how) {
+    SimNetwork net(115200, how.seed);
+    BeeBusAPI& gw = net.add(1);
+    BeeBusAPI& server = net.add(2);
+    net.add(3);
+    REQUIRE(net.formRing());
+
+    int32_t counter = 0;
+    int32_t seen = -1;
+    REQUIRE(server.addTopic((uint16_t)4000, &counter));
+    auto subscribe = [&](BeeBusAPI& node) {
+        REQUIRE(node.registerTopicRaw(2, 4000, BEEBUS_T_I32, &seen, "Tick", 0));
+        REQUIRE(bb_accepted(node.subscribe(2, 4000, 0.0f, 0, how.qos)));
+    };
+    subscribe(net.node(2));
+
+    int handle = -1;
+    uint8_t chunk[256] = {};
+    uint64_t tick = net.nowMs();
+    net.onStep = [&]() {
+        if (net.nowMs() - tick >= 10) {   // A PLC cycle
+            tick = net.nowMs();
+            counter++;
+        }
+        if (handle >= 0 && gw.tunnelState(handle) == BeeBusTunnelState::Open) {
+            gw.tunnelWrite(handle, chunk, sizeof(chunk));
+        }
+    };
+    REQUIRE(net.runUntil([&]() { return seen > 0; }, 3000));
+    net.runMs(1000);
+
+    if (how.bulk) {
+        net.node(2).onTunnelOpen([](int, uint8_t, uint8_t) { return true; });
+        handle = gw.tunnelOpen(3, 1);
+        REQUIRE(handle >= 0);
+        REQUIRE(net.runUntil([&]() { return gw.tunnelState(handle) == BeeBusTunnelState::Open; },
+                             3000));
+        REQUIRE(gw.setBulk(3, 10000));
+        net.runMs(500);
+    }
+
+    net.kill(2);
+    if (how.bulk) {
+        // As a gateway does: the transfer is over when its tunnel is.
+        CHECK(net.runUntil([&]() { return gw.tunnelState(handle) == BeeBusTunnelState::Failed; },
+                           5000));
+        gw.clearBulk();
+        gw.tunnelRelease(handle);
+        handle = -1;
+    }
+    if (how.removed) {
+        CHECK(net.runUntil([&]() { return server.getMemberCount() == 2; }, 5000));
+        net.runMs(200);
+    } else {
+        net.runMs(30);
+    }
+
+    BeeBusAPI& back = net.start(2);
+    seen = -1;
+    net.as(2, [&]() {
+        if (how.subscribeLate) {
+            REQUIRE(back.registerTopicRaw(2, 4000, BEEBUS_T_I32, &seen, "Tick", 0));
+        } else {
+            subscribe(back);
+        }
+    });
+    CHECK(net.runUntil([&]() { return back.isConnected() && back.getMemberCount() == 3; },
+                       10000));
+    if (how.subscribeLate) {
+        net.as(2, [&]() { REQUIRE(bb_accepted(back.subscribe(2, 4000, 0.0f, 0, how.qos))); });
+    }
+
+    // The tick arrives, and goes on arriving.
+    CHECK(net.runUntil([&]() { return seen > 0; }, 3000));
+    const int32_t first = seen;
+    CHECK(net.runUntil([&]() { return seen > first + 20; }, 3000));
+    net.onStep = nullptr;
+}
+
+} // namespace
+
+BB_TEST(topic_subscriber_restarts) {
+    uint64_t seed = 31;
+    for (int removed = 0; removed < 2; removed++) {
+        for (int bulk = 0; bulk < 2; bulk++) {
+            for (int late = 0; late < 2; late++) {
+                for (int reliable = 0; reliable < 2; reliable++) {
+                    Restart how;
+                    how.removed = removed != 0;
+                    how.bulk = bulk != 0;
+                    how.subscribeLate = late != 0;
+                    how.qos = reliable ? BeeBusQoS::Confirmed : BeeBusQoS::Live;
+                    how.seed = seed++;
+                    subscriberRestarts(how);
+                }
+            }
+        }
+    }
+}
+
+// A transfer in bulk mode holds a third node's subscription back; once it is
+// over the values flow again, whichever end of it the subscriber or the
+// publisher was.
+BB_TEST(topic_flows_after_bulk) {
+    uint64_t seed = 51;
+    for (uint8_t bulkPeer = 2; bulkPeer <= 3; bulkPeer++) {
+        for (int reliable = 0; reliable < 2; reliable++) {
+            SimNetwork net(115200, seed++);
+            BeeBusAPI& gw = net.add(1);
+            BeeBusAPI& server = net.add(2);
+            BeeBusAPI& client = net.add(3);
+            REQUIRE(net.formRing());
+
+            int32_t counter = 0;
+            int32_t seen = -1;
+            REQUIRE(server.addTopic((uint16_t)4000, &counter));
+            REQUIRE(client.registerTopicRaw(2, 4000, BEEBUS_T_I32, &seen, "Tick", 0));
+            REQUIRE(bb_accepted(client.subscribe(
+                2, 4000, 0.0f, 0, reliable ? BeeBusQoS::Confirmed : BeeBusQoS::Live)));
+
+            int handle = -1;
+            uint8_t chunk[256] = {};
+            uint64_t tick = net.nowMs();
+            net.onStep = [&]() {
+                if (net.nowMs() - tick >= 10) {
+                    tick = net.nowMs();
+                    counter++;
+                }
+                if (handle >= 0 && gw.tunnelState(handle) == BeeBusTunnelState::Open) {
+                    gw.tunnelWrite(handle, chunk, sizeof(chunk));
+                }
+            };
+            REQUIRE(net.runUntil([&]() { return seen > 0; }, 3000));
+
+            net.byId(bulkPeer)->onTunnelOpen([](int, uint8_t, uint8_t) { return true; });
+            handle = gw.tunnelOpen(bulkPeer, 1);
+            REQUIRE(handle >= 0);
+            REQUIRE(net.runUntil(
+                [&]() { return gw.tunnelState(handle) == BeeBusTunnelState::Open; }, 3000));
+            REQUIRE(gw.setBulk(bulkPeer, 10000));
+            net.runMs(2000);
+            gw.clearBulk();
+            gw.tunnelClose(handle);
+            handle = -1;
+
+            const int32_t at = seen;
+            CHECK(net.runUntil([&]() { return seen > at + 20; }, 3000));
+            net.onStep = nullptr;
+        }
+    }
 }

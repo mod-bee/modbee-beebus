@@ -226,6 +226,14 @@ void BeeBusProtocol::resetJoiningState() {
     // A node starting its search for a ring has not completed a rotation in it.
     _rotationsSinceJoin = 0;
 
+    // Nor has it a turn to time the first one from. Timed from when it began
+    // (or last held a token in a ring now gone), the first turn measured the
+    // listening and joining as a rotation, seconds long, and every liveness
+    // window drawn from the observed rotation was a minute until enough real
+    // ones had diluted it: a member that died soon after the ring formed was
+    // retried that long, with the ring stopped behind it.
+    _lastTokenSeen = 0;
+
     // Whatever was learnt about the last segment does not carry to the next.
     _announceHeard = false;
     _joinWaitStart = bb_millis();

@@ -492,10 +492,15 @@ uint16_t BeeBusTunnels::appendSections(uint8_t* buffer, uint16_t& pos, uint16_t 
         if (c.state == BeeBusTunnelState::Free) continue;
 
         if (canSendSyn(c, quiet)) {
+            // OPEN carries the purpose, and both carry the sender's session:
+            // which instance of the node this tunnel is with (see receive).
             const uint8_t kind = c.opener ? BEEBUS_TUN_OPEN : BEEBUS_TUN_OPEN_OK;
-            const uint8_t purpose = c.purpose;
-            if (!emit(buffer, pos, limit, c, kind, c.isn, 0, 0,
-                      c.opener ? &purpose : nullptr, c.opener ? 1 : 0)) {
+            uint8_t extra[3];
+            uint16_t extraLength = 0;
+            if (c.opener) extra[extraLength++] = c.purpose;
+            bb_packBE16(&extra[extraLength], _protocol.session());
+            extraLength = (uint16_t)(extraLength + 2);
+            if (!emit(buffer, pos, limit, c, kind, c.isn, 0, 0, extra, extraLength)) {
                 full = true;
                 break;
             }
@@ -736,6 +741,19 @@ void BeeBusTunnels::receive(uint8_t srcNodeID, const uint8_t* pdu, uint16_t leng
     // Our answer to whatever arrives is from the other end of it.
     const uint8_t ourSide = senderOpened ? 0 : BEEBUS_TUN_F_OPENER;
 
+    // An OPEN or OPEN_OK says which instance of the node sent it. A new one
+    // is a restart, and what the old one held (its tunnels, its subscriptions)
+    // goes now, before this tunnel is set up with the new one. Learnt here
+    // rather than waited for from the node's own announcement: a gateway opens
+    // a tunnel to a node the moment it is back, and that announcement, coming
+    // after, would end the new tunnel along with the old ones.
+    if (kind == BEEBUS_TUN_OPEN || kind == BEEBUS_TUN_OPEN_OK) {
+        const uint16_t sessionAt = kind == BEEBUS_TUN_OPEN ? 1 : 0;
+        if (dataLength >= sessionAt + 2) {
+            _protocol.notePeerSession(srcNodeID, bb_unpackBE16(&data[sessionAt]));
+        }
+    }
+
     if (kind == BEEBUS_TUN_OPEN) {
         if (!senderOpened) return;   // Only an opener opens
         if (_count == 0) {
@@ -832,6 +850,27 @@ void BeeBusTunnels::peerLost(uint8_t node) {
     for (uint8_t i = 0; i < _count; i++) {
         Channel& c = _channels[i];
         if (c.state == BeeBusTunnelState::Free || c.peer != node) continue;
+        if (isLive(c)) end(c, BeeBusTunnelState::Failed);
+        c.detached = true;
+        c.ackDue = false;
+    }
+    for (uint8_t i = 0; i < _replyCount;) {
+        if (_replies[i].peer == node) {
+            for (uint8_t j = (uint8_t)(i + 1); j < _replyCount; j++) _replies[j - 1] = _replies[j];
+            _replyCount--;
+        } else {
+            i++;
+        }
+    }
+}
+
+void BeeBusTunnels::peerRestarted(uint8_t node) {
+    // As if lost, except for our own OPENs not yet answered: those were sent
+    // to whoever has the address now, and the new instance answers them.
+    for (uint8_t i = 0; i < _count; i++) {
+        Channel& c = _channels[i];
+        if (c.state == BeeBusTunnelState::Free || c.peer != node) continue;
+        if (c.opener && !c.synAcked && c.state == BeeBusTunnelState::Opening) continue;
         if (isLive(c)) end(c, BeeBusTunnelState::Failed);
         c.detached = true;
         c.ackDue = false;

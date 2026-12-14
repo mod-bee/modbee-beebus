@@ -126,8 +126,8 @@ channel 0 to node 2 and node 2's channel 0 to node 1 are different tunnels.
 | Kind | | `DATA` |
 | --- | --- | --- |
 | `0` `DATA` | Bytes, or none: an acknowledgement alone (with `ACKREQ`, a question to a shut window) | the bytes |
-| `1` `OPEN` | Opens a tunnel; `SEQ` is the opener's initial sequence number | 1 byte: the purpose |
-| `2` `OPEN_OK` | Accepts it; `SEQ` is the acceptor's initial number, `ACK` acknowledges the OPEN | none |
+| `1` `OPEN` | Opens a tunnel; `SEQ` is the opener's initial sequence number | 3 bytes: the purpose, then the opener's session (u16) |
+| `2` `OPEN_OK` | Accepts it; `SEQ` is the acceptor's initial number, `ACK` acknowledges the OPEN | 2 bytes: the acceptor's session (u16) |
 | `3` `REFUSE` | Refuses it; `ACK` names the OPEN refused | 1 byte: why (`BEEBUS_TUN_REFUSED_*`) |
 | `4` `CLOSE` | Everything before `SEQ` was the last of it | none |
 | `5` `RESET` | No such tunnel here, or it was abandoned | none |
@@ -136,6 +136,16 @@ channel 0 to node 2 and node 2's channel 0 to node 1 are different tunnels.
 in TCP, so they are acknowledged and sent again by exactly the rules data is.
 Initial sequence numbers are drawn at random, so a section left over from an
 earlier tunnel on the same channel cannot be taken for one of the new tunnel's.
+
+The session in `OPEN` and `OPEN_OK` is the one every node announces when it
+starts (`SESSION`, [05](05-topic-pdu.md)): which instance of the node the tunnel is with. A
+node that receives a new one from a peer treats the peer as restarted on the
+spot, before the tunnel is set up: what it held of the old instance goes,
+tunnels included. A gateway opens a tunnel to a node the moment it is back in
+the ring, and the node's own announcement of its new session can arrive a turn
+or two after the `OPEN_OK`; learnt only from that, the restart would end the
+new tunnel with the old ones. For the same reason a restart spares our own
+`OPEN`s the peer had not yet answered: the new instance answers them.
 
 A section for a tunnel the receiver does not know is answered with `RESET`,
 which ends the sender's retrying at once. A `RESET` or `REFUSE` is never
@@ -148,11 +158,12 @@ sequence number of `0x3A10` and 4096 bytes of receive buffer:
 
 ```
 7E 01 02 08            FLAG, SRC 1, NEXT 2, FLAGS HAS_SECTIONS
-04 0A                  section: PDU TYPE 2, LENGTH 10
+04 0C                  section: PDU TYPE 2, LENGTH 12
 02                     DEST 2
 00 81                  CHAN 0, KIND OPEN | OPENER
 3A 10 00 00 10 00      SEQ 0x3A10, ACK 0, WIN 4096
 01                     purpose 1
+5E 21                  node 1's session, 0x5E21
 CC CC 7E               CRC, FLAG
 ```
 
@@ -214,8 +225,10 @@ the sender's own turns ([03](03-how-the-ring-works.md#measured-timing)).
   turns of silence. If all that was missing was the acknowledgement of our own
   `CLOSE` (every byte had been delivered), it is `Closed` instead.
 - **The peer leaves.** A peer that leaves the ring, is removed from it, or
-  restarts (a new session) fails its tunnels at once, on every node that hears
-  it: nothing more it is sent will be acknowledged. A peer that goes silent is
+  restarts (a new session, from its announcement or its `OPEN`/`OPEN_OK`)
+  fails its tunnels at once, on every node that hears it: nothing more it is
+  sent will be acknowledged. Our own `OPEN`s it had not answered are the
+  exception on a restart, since the new instance answers them. A peer that goes silent is
   removed by the ring's own membership rules, which on a wired ring at 115200
   baud takes about half a second (a few rotations); the retries above are the
   backstop.
