@@ -46,6 +46,12 @@ three, each in its own length-prefixed section. See
 Every frame is both data and token. There is no separate token frame unless
 there is genuinely nothing to say.
 
+What goes into the frame is, in order: the operations this node is starting,
+the answers it owes, then [tunnel](14-tunnels.md) segments in whatever room is
+left, up to 1024 bytes in all. Tunnels go last because a stream has no deadline
+the way a request or an answer does, and on a frame of that size there is
+usually most of a kilobyte left over.
+
 ## Confirming the pass
 
 The successor's own next transmission is the confirmation. There is no ack for
@@ -74,7 +80,11 @@ distinguishable from a duplicate created by the medium.
 
 ### When a pass does not land
 
-The holder retries, with a per-peer allowance and jitter. The jitter matters:
+The holder retries, with a per-peer allowance and jitter. The allowance runs
+from when the holder's own frame has finished going out (a write only queues
+it, and a full frame at 115200 baud is most of 100 ms on the line), and it does
+not expire while a frame is arriving, since that may be the answer: it is
+judged when it ends, up to the longest a frame can last. The jitter matters:
 two nodes backing off on identical timers collide again on every attempt.
 
 If retries run out, the ring does **not** immediately evict the node.
@@ -292,6 +302,13 @@ arithmetic: a mean, plus a variance term, with the timeout set at the mean plus
 four times the observed spread. The variance term is what makes it fit a radio,
 whose collision avoidance gives a modest mean and a wide spread.
 
+A hop is the successor's **turnaround**: the time from the end of the frame
+that passed the token to the start of the successor's answer, with the line
+time of both frames taken off. How long a peer's frame takes to arrive is how
+much it had to say, not how slowly it answers; left in, a node carrying a
+tunnel's full frames would look like a slow link to the rule below and be
+visited less often, just when it has the most to send.
+
 A hop closed by a frame carrying `REPEAT` is not timed (Karn's rule again). A
 node repeats only after waiting out its own timeout, so that interval holds the
 timeout as well as the hop; timed, every lost frame would feed the estimate its
@@ -314,6 +331,13 @@ Two rotation estimates are kept, for two different jobs:
 
 Because hops are measurable from outside the ring, a node that has never held
 the token can still estimate a rotation before it joins.
+
+The observed rotations taken while a ring forms (a lone node's solicitation
+windows, joins) are long. When the first clean estimate arrives and the
+observed one is still far above what it would have allowed, the observed
+estimate restarts from the clean one, so a ring busy from the start does not
+spend its first minute with liveness windows so wide that a node going silent
+is never let go.
 
 ### The rotation counts
 
@@ -376,6 +400,42 @@ or your wiring fault.
 
 Both return 0 until the node has seen enough clean rotations to be sure of them
 (four samples).
+
+## Bulk mode
+
+A node running a large transfer (a gateway downloading a program to a
+controller through a [tunnel](14-tunnels.md)) can ask the rest of the ring to
+stand back for a while:
+
+```cpp
+gateway.setBulk(CONTROLLER, 10000);   // renew while the transfer runs; capped at 30 s
+...
+gateway.clearBulk();                  // or let it run out
+```
+
+While it is set, every frame the holder sends carries `BULK` and the peer's ID
+in its header ([04](04-frame-format.md#flags)). Every other member that hears it:
+
+- sends only what it **owes**: answers to requests, acknowledgements, tunnel
+  acknowledgements, and topics marked **urgent** (`setTopicUrgent()`, or
+  `BeeBusServe::urgent`);
+- starts **no new operations**. They wait in its queue, and do not age while
+  they wait, so nothing it was asked to send times out for the transfer's sake;
+- **invites nobody**: no node solicits while a transfer is running, since a
+  response window holds the whole ring quiet, transfer included. A node that
+  wants in waits the few seconds a transfer takes.
+
+The two ends of the transfer carry on as normal. Everybody else still takes
+and passes the token, so the ring stays whole, membership stays alive and an
+urgent value still gets through within a rotation; what changes is that their
+frames shrink to a few bytes and the transfer gets nearly the whole line.
+
+A member lets bulk mode go **two rotations** after it last heard it (from the
+measured rotation, with the usual floor and ceiling), or at once when a frame
+from the holder no longer carries it. A gateway that dies mid-transfer
+therefore holds the ring for two rotations and no longer. `bulkActive()`,
+`bulkHolder()` and `bulkPeer()` say whether a transfer has the ring and whose
+it is, on any node.
 
 ## Pinning a timing value
 

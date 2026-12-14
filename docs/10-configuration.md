@@ -68,6 +68,13 @@ struct BeeBusConfig {
     // Queue depths, 1..255
     uint8_t maxPendingOps       = BEEBUS_AUTO;    // 50 on a host, 16 on a board
     uint8_t maxPendingResponses = BEEBUS_AUTO;    // 50 on a host, 16 on a board
+
+    // Tunnels, taken once at begin()
+    uint8_t  tunnelChannels        = BEEBUS_AUTO; // 4 on a host, 2 on a board; 255 none
+    uint16_t tunnelBufferBytes     = BEEBUS_AUTO; // each way: 4096 on a host, 2048 on a board
+    uint8_t  tunnelWindow          = BEEBUS_AUTO; // 4 segments in flight
+    uint8_t  rotationsTunnelResend = BEEBUS_AUTO; // 2 own turns
+    uint8_t  tunnelRetries         = BEEBUS_AUTO; // 8
 };
 ```
 
@@ -194,6 +201,30 @@ node that answers many requests at once: an answer past it is not queued. Lower
 both on a board that is short of RAM — see [Memory, and trimming it](#memory-and-trimming-it).
 See also [09 - Operations and framing](09-operations.md#the-operation-queue).
 
+### Tunnels
+
+```cpp
+config.tunnelChannels    = 1;      // a controller reached through one gateway
+config.tunnelBufferBytes = 4096;   // each way
+```
+
+How many [tunnels](14-tunnels.md) this node can have open at once, and how
+much each buffers in each direction. Both are taken once, at `begin()`:
+`tunnelChannels × tunnelBufferBytes × 2` bytes (8 KB on a board by default,
+32 KB on a host), and `begin()` fails when the memory is not there. Bounds:
+1..32 channels, 64..16384 bytes. `BEEBUS_TUNNEL_NONE` (255) has no tunnels and
+takes no memory; every OPEN is then refused.
+
+A buffer of two or three frames' worth (1–2 KB) keeps a tunnel near the line
+rate; more helps only a writer that produces in bursts. The receive buffer is
+what the sender may have in flight, so a reader that falls behind slows the
+writer rather than losing anything.
+
+`tunnelWindow` is how many segments may be unacknowledged at once (1..16).
+`rotationsTunnelResend` is how many of this node's own turns pass without an
+acknowledgement before it sends again, and `tunnelRetries` how many such resends
+in a row, with nothing acknowledged, before the tunnel is `Failed`.
+
 ### `joinCycleInterval` and `joinResponseTimeout`
 
 `BEEBUS_AUTO`, using **50 ms** each. These start the phase that *creates* the
@@ -290,7 +321,7 @@ unless `DISABLE_BEEBUS_DEBUG` is defined.
 | Option | Default | |
 | --- | --- | --- |
 | `BEEBUS_BUILD_EXAMPLES` | `ON` at top level, `OFF` under `add_subdirectory()` | Build the plain C++ examples |
-| `BEEBUS_BUILD_TESTS` | `ON` at top level, `OFF` under `add_subdirectory()` | Build the tests, when a `test/` directory is present |
+| `BEEBUS_BUILD_TESTS` | `ON` at top level, `OFF` under `add_subdirectory()` | Build the tests in `tests/` (`beebus_tests`, one CTest entry per test) |
 | `BEEBUS_SANITIZE` | `OFF` | Address and undefined-behaviour sanitizers |
 | `BEEBUS_SANITIZE_THREAD` | `OFF` | Thread sanitizer, GCC and Clang only (cannot be combined with `BEEBUS_SANITIZE`) |
 
@@ -342,8 +373,10 @@ agree.**
 
 | Constant | Value | Header |
 | --- | --- | --- |
-| `BEEBUS_MAX_RX_BUFFER` / `TX_BUFFER` | 512 | `BeeBusTypes.h` |
-| `BEEBUS_MAX_RX_BYTES_PER_LOOP` | 1024 | `BeeBusTypes.h` |
+| `BEEBUS_MAX_RX_BUFFER` / `TX_BUFFER` | 1024 | `BeeBusTypes.h` |
+| `BEEBUS_MAX_RX_BYTES_PER_LOOP` | 2050 (one longest wire frame) | `BeeBusTypes.h` |
+| `BEEBUS_ROTATIONS_BULK_LAPSE` | 2 | `BeeBusTiming.h` |
+| `BEEBUS_BULK_MAX_MS` | 30000 | `BeeBusTiming.h` |
 | `BEEBUS_TOPIC_SCAN_PER_LOOP` | 32 | `BeeBusTopicMap.h` |
 | `BEEBUS_TOPIC_WALK_PER_LOOP` | 1024 | `BeeBusTopicMap.h` |
 | `BEEBUS_TOPIC_FLUSH_PER_TURN` | 4 | `BeeBusTopicTypes.h` |
@@ -366,8 +399,9 @@ ones in `BeeBusTypes.h`) as the value `BEEBUS_AUTO` uses.
 
 ## Memory, and trimming it
 
-**BeeBus runs on 32-bit targets only.** A node costs roughly **13 KB of RAM** in
-fixed structures, plus its operation queues, before any of your own data. That
+**BeeBus runs on 32-bit targets only.** A node costs roughly **17 KB of RAM** in
+fixed structures, plus its operation queues and tunnel buffers, before any of
+your own data. That
 puts the 8-bit AVR boards — Uno, Nano, Mega — out of reach. The supported
 architectures are ESP32, ESP8266, SAMD, mbed-based boards, the Renesas Uno R4
 and STM32; on the boards with 32 KB of RAM, trim as described below.
@@ -377,13 +411,14 @@ debug system compiled out:
 
 | | bytes |
 | --- | --- |
-| `BeeBusProtocol` | 6600 |
+| `BeeBusProtocol` | about 6750 |
 | — of which the hop table | 3060 |
 | — of which `BeeBusModbusDataMap` | 140 |
 | — of which `BeeBusTopicMap` | 68 |
 | — of which `BeeBusConfig` | 84 |
-| `BeeBusIO`, allocated at `begin()` | 6336 |
+| `BeeBusIO`, allocated at `begin()` | about 10400 (1024-byte frames) |
 | Operation and response queues, allocated at `begin()` at the board default of 16 + 16 slots | about 11600 |
+| Tunnel buffers, allocated at `begin()` at the board default of 2 channels × 2048 bytes × 2 | 8192, plus about 100 a channel |
 
 Everything above is taken by the time `begin()` returns, and the queues scale
 with `maxPendingOps` and `maxPendingResponses`. Registers, topics, subscribers
@@ -425,7 +460,7 @@ back 2.6 KB and still covers four times a typical panel.
 
 | | default | effect of lowering |
 | --- | --- | --- |
-| `BEEBUS_MAX_RX_BUFFER` / `TX_BUFFER` | 512 | The receive, transmit and processing buffers and the five-frame receive queue scale with these, about 5 KB of `BeeBusIO`. Caps the largest frame a node can send or receive, so **every node on the segment must agree**. |
+| `BEEBUS_MAX_RX_BUFFER` / `TX_BUFFER` | 1024 | The receive and transmit buffers and the five-frame receive queue scale with these, about 9 KB of `BeeBusIO`; 512 gives back about 4 KB, at the cost of tunnel throughput (one segment a frame instead of two). Caps the largest frame a node can send or receive, so **every node on the segment must agree**. |
 | `BEEBUS_MAX_PENDING_OPS` | 50 | Only the default queue depth on a host; a board's is 16. Set the depth per node with `maxPendingOps` / `maxPendingResponses` instead (1..255). At about 300 bytes a slot plus bookkeeping, dropping a board from 16 + 16 to 4 + 4 saves roughly 8.7 KB; a busy gateway wants the headroom instead. |
 | `BEEBUS_TURN_HISTORY` | 8 | 24 bytes. Not worth trimming, and shortening it weakens duplicate-turn detection. |
 

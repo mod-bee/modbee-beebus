@@ -62,6 +62,12 @@ The frame is built in this order:
    order.
 3. **Pending responses** — read replies, acknowledgements, `SUBACK`s, `ERROR`s,
    list pages.
+4. **Tunnel segments** — into whatever room is left, several tunnels sharing
+   it in turn, each segment at most 502 bytes. See [14 - Tunnels](14-tunnels.md).
+
+While somebody else's [bulk transfer](03-how-the-ring-works.md#bulk-mode) has
+the ring, step 2 takes only operations marked urgent (publishes of an urgent
+topic); the rest stay queued, without ageing, until it ends.
 
 For each candidate, four things are checked:
 
@@ -94,7 +100,8 @@ it was accepted, so dropping it would lose a write.
 
 | | |
 | --- | --- |
-| Frame | 512 bytes |
+| Frame | 1024 bytes |
+| Section | 511 bytes at most (`DEST` + PDU); a longer frame carries several |
 | Section overhead | 3 bytes (2 header + 1 destination) |
 | Confirmed write adds | 2 bytes for the operation ID |
 | Topic publish (`f32`, ID < 128) | 8 bytes of PDU |

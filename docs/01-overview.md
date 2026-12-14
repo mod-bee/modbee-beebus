@@ -132,8 +132,12 @@ Being straight about this saves everybody time.
   unsatisfying regardless of protocol.
 - **Untrusted networks.** There is no authentication and no encryption. BeeBus
   assumes the segment is yours. On UDP, keep it on a network you control.
-- **Bulk transfer.** A frame is 512 bytes. This is a protocol for process values
-  and commands, not for moving firmware images.
+- **High-volume bulk transfer.** A frame is at most 1024 bytes and a node
+  sends one a turn. [Tunnels](14-tunnels.md) carry a reliable byte stream
+  between two nodes, which is enough for an engineering tool's session or a
+  program download through a gateway (about 10 KB/s at 115200 baud), but this
+  is a protocol for process values and commands, not a backbone for moving
+  large files around.
 
 ## What it does not take from MQTT
 
@@ -150,8 +154,10 @@ already have. It deliberately does not borrow the rest:
 
 ## What a node costs
 
-**32-bit targets only.** A node needs roughly **13 KB of RAM** for its fixed
-tables and buffers, plus its operation queues, before any of your own data, so
+**32-bit targets only.** A node needs roughly **17 KB of RAM** for its fixed
+tables and buffers, plus its operation queues and its tunnel buffers (8 KB on
+a board by default, none if it is configured without tunnels), before any of
+your own data, so
 the 8-bit AVR boards — Uno, Nano, Mega — are out of reach. The Arduino library
 targets ESP32, ESP8266, SAMD, STM32, Arduino's mbed-based boards and the Uno R4
 (`renesas_uno`).
@@ -161,7 +167,8 @@ Measured on a 32-bit build, the cost of one node:
 | | |
 | --- | --- |
 | Per-peer hop table | **3060 bytes** — 12 per node ID, and [reducible](10-configuration.md) |
-| Receive and transmit buffers | 512 bytes each, plus a 5-frame receive queue |
+| Receive and transmit buffers | 1024 bytes each, plus a 5-frame receive queue and a 2 KB escaped transmit buffer |
+| Tunnels | Two channels of 2048 bytes each way on a board by default (four of 4096 on a host); [adjustable or off](10-configuration.md) |
 | Liveness table | 1024 bytes, indexed by node ID |
 | Operation and response queues | About 300 bytes a slot; 16 of each by default on a board, 50 on a host, and [adjustable](10-configuration.md) |
 | Per local topic | 44 bytes on a 32-bit target, 64 on a 64-bit host |

@@ -30,6 +30,8 @@ dependency. Include the one you use from `transport/` as well — for example
 - [Registers — remote access](#registers--remote-access)
 - [Strings](#strings)
 - [Failsafe](#failsafe)
+- [Tunnels](#tunnels)
+- [Bulk mode](#bulk-mode)
 - [Events and completion](#events-and-completion)
 - [Diagnostics](#diagnostics)
 - [Return values](#return-values)
@@ -205,6 +207,22 @@ they may **only read**.
 
 Returns **false** if the pointer is null, the ID is out of range, or the ID is
 already bound.
+
+`removeTopic` takes away a topic added or served (a served one is unserved).
+Its subscribers are kept for the id: put a topic of the same type back under
+it (a new configuration on a running node) and they are sent the new
+variable's value and go on receiving it, without subscribing again. Under
+another type, or if the subscriber restarts or unsubscribes meanwhile, they
+are let go.
+
+```cpp
+bool setTopicUrgent(uint16_t topicID, bool urgent);
+```
+
+An urgent topic's publishes go out even while somebody else's
+[bulk transfer](#bulk-mode) has the ring, when everything else this node would
+send waits. For an alarm or an interlock. False when the topic is not bound
+here. `BeeBusServe::urgent` says the same for a served topic.
 
 ```cpp
 float pressure = 0.0f;
@@ -682,6 +700,7 @@ struct BeeBusServe {
     double min = 0, max = 0;          // refused outside, when min < max
     BeeBusValidateHandler validate;   // decides at once; see below
     uint16_t settleMs = 0;            // read-back delay after the next loop()
+    bool urgent = false;              // published even during a bulk transfer
 };
 ```
 
@@ -986,6 +1005,68 @@ beebus.setCoilFailsafe(0, BeeBusFailsafe::ResetToValue, false);
 
 ---
 
+## Tunnels
+
+A reliable, ordered byte stream between two members. See
+[14 - Tunnels](14-tunnels.md) for the protocol, states and timing.
+
+```cpp
+int    tunnelOpen(uint8_t node, uint8_t purpose);
+void   onTunnelOpen(BeeBusTunnelOpenHandler handler);
+size_t tunnelWrite(int handle, const uint8_t* data, size_t length);
+size_t tunnelWritable(int handle) const;
+size_t tunnelRead(int handle, uint8_t* buffer, size_t max);
+size_t tunnelReadable(int handle) const;
+BeeBusTunnelState tunnelState(int handle) const;
+uint8_t tunnelPeer(int handle) const;
+uint8_t tunnelPurpose(int handle) const;
+uint8_t tunnelRefuseReason(int handle) const;
+void   tunnelClose(int handle);
+void   tunnelRelease(int handle);
+uint32_t tunnelRetransmissions() const;
+
+typedef std::function<bool(int handle, uint8_t fromNode, uint8_t purpose)>
+    BeeBusTunnelOpenHandler;
+```
+
+| | |
+| --- | --- |
+| `tunnelOpen` | A handle (≥ 0), state `Opening` until the peer answers; or `BEEBUS_TUNNEL_ERR_NO_CHANNEL` (-1), `_NOT_CONNECTED` (-2: this node or the peer not in the ring), `_BAD_NODE` (-3: 0, 255 or this node), `_DISABLED` (-4: not begun, or `tunnelChannels = BEEBUS_TUNNEL_NONE`). Data written while it opens is held. |
+| `onTunnelOpen` | Called on the peer, inside `loop()`, when an OPEN arrives; `handle` is already usable. Return false to refuse. Without a handler every OPEN is refused. |
+| `tunnelWrite` | Queues as much as fits and returns how much it took; 0 once closing or ended. |
+| `tunnelRead` | Takes up to `max` bytes that have arrived, in order. Reading is what reopens the sender's window. |
+| `tunnelState` | `Free`, `Opening`, `Open`, `Closing`, `Closed`, `Refused`, `Failed`. `Free` for a handle that is not (or no longer) a tunnel. |
+| `tunnelRefuseReason` | `BEEBUS_TUN_REFUSED_BY_PEER` (0), `_NO_HANDLER` (1), `_NO_CHANNEL` (2). |
+| `tunnelClose` | Graceful: what was written is delivered, then CLOSE; the state becomes `Closed`. On a tunnel that has already ended, frees the handle. |
+| `tunnelRelease` | Frees the handle now. A tunnel still running is reset; the peer sees `Failed`. |
+| `tunnelRetransmissions` | Resends across every tunnel, a running total. |
+
+A handle stays the application's until it is let go: after `Closed`, `Refused`
+or `Failed`, the state and anything left to read remain. `tunnelClose()` or
+`tunnelRelease()` frees it, and the slot is reused by a later open under a new
+handle; an old handle is then simply not found.
+
+## Bulk mode
+
+```cpp
+bool    setBulk(uint8_t peerNode, uint32_t durationMs);
+void    clearBulk();
+bool    bulkActive() const;
+uint8_t bulkHolder() const;
+uint8_t bulkPeer() const;
+```
+
+`setBulk` on the node running a transfer: every frame it sends carries `BULK`
+and `peerNode`, and every other member stands back (answers and urgent topics
+only, no new operations, no solicitation) until it has not heard it for two
+rotations. `durationMs` is capped at `BEEBUS_BULK_MAX_MS` (30 s); renew it while
+the transfer runs. 0, or `clearBulk()`, ends it at once. False for a peer that
+cannot be one (0, 255, this node) or before `begin()`.
+
+`bulkActive()` is true on any node while a transfer has the ring, its own or
+one heard; `bulkHolder()` and `bulkPeer()` name the two ends (0 when none). See
+[03 - How the ring works](03-how-the-ring-works.md#bulk-mode).
+
 ## Events and completion
 
 ```cpp
@@ -1003,6 +1084,7 @@ Both apply to operations issued **after** they are set. For topic operations the
 BeeBusRequestState requestState(uint8_t nodeID, uint16_t address, BeeBusResult& result);
 
 enum class BeeBusRequestState : uint8_t { Idle, Pending, Done, Failed };
+enum class BeeBusTunnelState : uint8_t { Free, Opening, Open, Closing, Closed, Refused, Failed };
 ```
 
 The same, polled, for a caller that registers no handler: where a read or write
@@ -1251,7 +1333,9 @@ bb_time_t bb_decodeInterval(uint16_t coded);
 | `BEEBUS_OUTCOME_ACCEPTED` / `CHANGED` / `REFUSED` | 0 / 1 / 2, an owner's decision on a write; `BEEBUS_OUTCOME_NONE` (`0x7F`) when none came back |
 | `BEEBUS_MAX_PENDING_OPS` | 50, the default queue depth on a host (16 on a board); `BeeBusConfig::maxPendingOps` sets any depth to 255 |
 | `BEEBUS_MAX_PENDING_RESPONSES` | 50, likewise (`maxPendingResponses`) |
-| `BEEBUS_MAX_RX_BUFFER` / `TX` | 512 |
+| `BEEBUS_MAX_RX_BUFFER` / `TX` | 1024, overridable at build time for the whole segment |
+| `BEEBUS_TUNNEL_SEGMENT_MAX` | 502, the most data one tunnel section carries |
+| `BEEBUS_BULK_MAX_MS` | 30000, the longest one `setBulk()` holds the ring |
 | `BEEBUS_SILENCE_NEVER` | `0xFFFFFFFF` |
 | `BEEBUS_AUTO` | 0, meaning "measure this" |
 </content>

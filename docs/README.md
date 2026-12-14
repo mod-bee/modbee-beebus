@@ -35,9 +35,10 @@ specify every byte on the wire.
 | [08 - API reference](08-api-reference.md) | Every public call, what it returns, and when |
 | [09 - Operations and framing](09-operations.md) | Queuing, superseding, acknowledgement, retries, and how a frame is packed |
 | [10 - Configuration](10-configuration.md) | Settings, build flags, failsafe, and the clock |
-| [11 - Gateways](11-gateways.md) | Joining two segments, and bridging to MQTT |
+| [11 - Gateways](11-gateways.md) | Joining two segments, relaying a tool's session, and bridging to MQTT |
 | [12 - Best practices](12-best-practices.md) | What to do, and what bites people |
 | [13 - Applications](13-applications.md) | Six example networks, laid out and explained |
+| [14 - Tunnels](14-tunnels.md) | Reliable byte streams between two nodes, and bulk mode for transfers |
 
 ## The one idea worth carrying through all of it
 

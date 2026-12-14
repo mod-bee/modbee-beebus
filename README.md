@@ -278,7 +278,9 @@ register 40, and nothing translates between them.
 | **Store and forward** | Buffered topics deliver history with true ages after an outage. |
 | **Modbus compatible** | Coils, discrete inputs, holding and input registers, plus strings. |
 | **Failsafe** | Per-address safe states applied when the commanding node disappears. |
-| **Efficient framing** | One frame carries operations for several destinations in one token turn. |
+| **Efficient framing** | One frame (up to 1024 bytes) carries operations for several destinations in one token turn. |
+| **Tunnels** | A reliable, ordered byte stream between two nodes, for relaying an engineering tool's session through a gateway. About 10 KB/s at 115200 baud. |
+| **Bulk mode** | A node running a transfer can have the rest of the ring stand back for it, urgent topics excepted. |
 | **Automatic queuing** | Operations stack, duplicates are dropped, and a repeated write sends only the latest value. |
 | **Network health** | Every node times every hop, so you can walk the ring and see which link is slow or going bad. |
 | **Transport agnostic** | RS485, UDP multicast, radio, or a transport of your own in six methods. |
@@ -354,9 +356,10 @@ Full documentation is in **[docs/](docs/)**.
 | [API reference](docs/08-api-reference.md) | Every call |
 | [Operations and framing](docs/09-operations.md) | Queuing, batching, acknowledgement, retries |
 | [Configuration](docs/10-configuration.md) | Settings and build options |
-| [Gateways](docs/11-gateways.md) | Joining segments, and bridging to MQTT |
+| [Gateways](docs/11-gateways.md) | Joining segments, relaying sessions, and bridging to MQTT |
 | [Best practices](docs/12-best-practices.md) | What to do, and what catches people |
 | [Applications](docs/13-applications.md) | Six example networks, laid out and explained |
+| [Tunnels](docs/14-tunnels.md) | Reliable byte streams between nodes, and bulk mode |
 
 ## Examples
 
@@ -377,11 +380,13 @@ Full documentation is in **[docs/](docs/)**.
 ## Not for
 
 Hard real-time motion control. Networks beyond 254 nodes. Untrusted networks —
-there is no authentication or encryption, so keep it on a segment you own. Bulk
-transfer; a frame is 512 bytes.
+there is no authentication or encryption, so keep it on a segment you own.
+Moving large files around: a tunnel carries a session or a program download,
+not a backbone's traffic.
 
-**32-bit targets only.** A node needs roughly 13 KB of RAM for its fixed tables
-and buffers, plus its operation queues, before your own data, so the 8-bit AVR
+**32-bit targets only.** A node needs roughly 17 KB of RAM for its fixed tables
+and buffers, plus its operation queues and tunnel buffers (8 KB on a board by
+default; `tunnelChannels = BEEBUS_TUNNEL_NONE` for none), before your own data, so the 8-bit AVR
 boards are out of reach. The largest fixed item is the per-peer hop table, which
 covers the whole address space by default and can be
 [sized down](docs/10-configuration.md#beebus_hop_table_nodes) to what your ring

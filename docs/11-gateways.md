@@ -364,6 +364,63 @@ Two things worth doing:
   bits; this is exactly the problem topics exist to solve, and you have just
   stepped back into it deliberately. Write the scale factor down.
 
+## Relaying a session through a tunnel
+
+The other thing a gateway is for: an engineering tool (an IDE talking to a
+controller's runtime over USB, TCP or MQTT) reaching a controller that is only
+on the RS485 segment. The tool's protocol is a request/response conversation
+with its own framing, checks and sequence numbers; BeeBus does not need to
+understand it, only to carry its bytes there and back unchanged. That is what a
+[tunnel](14-tunnels.md) is.
+
+```cpp
+// The controller: accept the tool's sessions (purpose 1) and feed the bytes
+// to the same handler its USB port feeds.
+controller.onTunnelOpen([](int h, uint8_t from, uint8_t purpose) {
+    if (purpose != 1) return false;
+    session = h;
+    return true;
+});
+
+// The gateway: one tunnel per tool session, opened when the tool asks for
+// that controller.
+int h = field.tunnelOpen(CONTROLLER, 1);
+
+void loop() {
+    field.loop();
+    // Tool -> controller: as much as the tunnel will take; keep the rest.
+    pending += field.tunnelWrite(h, toolBytes + pending, toolLength - pending);
+    // Controller -> tool.
+    uint8_t buffer[512];
+    size_t n = field.tunnelRead(h, buffer, sizeof(buffer));
+    if (n) sendToTool(buffer, n);
+    if (bb_tunnelEnded(field.tunnelState(h))) { /* tell the tool; release */ }
+}
+```
+
+Because the tunnel is reliable and ordered, the tool's own retries never fire
+on a frame BeeBus lost: the tunnel has already sent it again, two of the
+gateway's turns later. What the tool sees is latency, a rotation or two per
+exchange, not loss.
+
+For a program download or an upload, which moves tens of kilobytes, set
+**bulk mode** around the transfer:
+
+```cpp
+field.setBulk(CONTROLLER, 10000);   // renew every few seconds while it runs
+```
+
+The rest of the ring then sends only what it owes and its urgent topics until
+the transfer ends, and the transfer keeps nearly the whole line however busy
+the ring was: about 10 KB/s at 115200 baud. A gateway that crashes mid-transfer holds the ring for two
+rotations and no longer. See [03](03-how-the-ring-works.md#bulk-mode).
+
+A controller that is reconfigured while a tool is connected through it (a
+download that changes its own topic lists) can take its topics down and put
+them back on a running node without leaving the ring: `removeTopic()` keeps a
+topic's subscribers for its id, so the tunnel and every peer's subscription
+carry on across the change.
+
 ## When *not* to use a gateway
 
 A gateway is a node, so it is a thing that can fail, and it partitions your

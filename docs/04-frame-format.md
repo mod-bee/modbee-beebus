@@ -7,12 +7,20 @@ somewhere else, this chapter and the two PDU chapters are the specification.
 
 ```
 FLAG │ SRC │ NEXT │ FLAGS │ [optional fields] │ [sections] │ CRC16 │ FLAG
-0x7E │  1  │  1   │   1   │      0..3 bytes   │  0..n      │   2   │ 0x7E
+0x7E │  1  │  1   │   1   │      0..5 bytes   │  0..n      │   2   │ 0x7E
 ```
 
 Only `SRC`, `NEXT`, `FLAGS` and the CRC are always present. Everything else is
 announced by a bit in `FLAGS`. The shortest legal frame is **6 bytes**
-(`BEEBUS_MIN_FRAME_LEN`), and the longest is **512** (`BEEBUS_MAX_TX_BUFFER`).
+(`BEEBUS_MIN_FRAME_LEN`), and the longest is **1024** (`BEEBUS_MAX_TX_BUFFER`),
+from the opening flag to the end of the CRC, before escaping. A section holds at
+most 511 bytes (its length field is nine bits), so a long frame carries several.
+Every node on a segment must agree on the limit: a receiver abandons a frame
+longer than its buffer as noise. A small board may lower both buffers with
+`-DBEEBUS_MAX_RX_BUFFER=512 -DBEEBUS_MAX_TX_BUFFER=512`, for the whole segment.
+
+The CRC is no weaker at this length: the Modbus CRC-16 keeps a Hamming distance
+of 4 (every error of up to three bits is caught) to about 4 KB.
 
 All multi-byte integers are **big-endian**, Modbus and BeeBus alike.
 
@@ -87,6 +95,7 @@ with a failed receiver from confirming token passes that never happened.
 | `0x08` | `HAS_SECTIONS` | nothing; sections follow the header |
 | `0x10` | `TURN` | nothing; the alternating turn bit |
 | `0x20` | `REPEAT` | nothing; this frame repeats one already sent |
+| `0x40` | `BULK` | 1 byte: the peer of the sender's bulk transfer |
 
 The optional value bytes follow the header **in bit order**, so a receiver can
 walk them knowing nothing but the flags byte.
@@ -94,9 +103,10 @@ walk them knowing nothing but the flags byte.
 ```
 FLAGS = 0x07  →  FLAG SRC NEXT 0x07 [round] [window] [joined] [left] ... CRC FLAG
 FLAGS = 0x04  →  FLAG SRC NEXT 0x04 [left] ... CRC FLAG
+FLAGS = 0x4C  →  FLAG SRC NEXT 0x4C [left] [bulk peer] sections... CRC FLAG
 ```
 
-`0x40` and `0x80` are unassigned.
+`0x80` is unassigned and sent as zero.
 
 **What each one means:**
 
@@ -125,6 +135,13 @@ FLAGS = 0x04  →  FLAG SRC NEXT 0x04 [left] ... CRC FLAG
   it already took.
 - **`REPEAT`** — the sender has transmitted this frame before. Separates a
   retransmission from a duplicate created by the medium.
+- **`BULK`** — the sender is running a bulk transfer with the node it names,
+  and every other member stands back while it hears this: it sends only what it
+  owes (answers, acknowledgements) and topics marked urgent, starts nothing new
+  and solicits nobody. Set on every frame the holder sends, token frames
+  included, for as long as its `setBulk()` runs; a member lets it go two
+  rotations after it last heard it, or at once when the holder's frames stop
+  carrying it. See [03 - How the ring works](03-how-the-ring-works.md#bulk-mode).
 
 Departures are processed before arrivals, so a frame that removes one node and
 admits another leaves membership in exactly the state the sender described.
@@ -192,6 +209,7 @@ discards this section and every one after it.
 | --- | --- |
 | `0` | Modbus — see [06 - The Modbus PDU](06-modbus-pdu.md) |
 | `1` | Topic — see [05 - The topic PDU](05-topic-pdu.md) |
+| `2` | Tunnel — see [14 - Tunnels](14-tunnels.md) |
 
 Modbus is 0 deliberately: a section with the type bits clear is a plain Modbus
 section, so the register model needs nothing extra on the wire.
@@ -352,9 +370,10 @@ did not go. A `RESULT`'s value is refreshed the same way. See
 
 | | |
 | --- | --- |
-| `BEEBUS_MAX_RX_BUFFER` / `BEEBUS_MAX_TX_BUFFER` | 512 bytes |
+| `BEEBUS_MAX_RX_BUFFER` / `BEEBUS_MAX_TX_BUFFER` | 1024 bytes |
+| `BEEBUS_MAX_WIRE_FRAME` | 2050 bytes: the longest frame escaped, with both flags; what a datagram transport must receive in one piece |
 | Frame assembly queue | 5 complete frames |
-| `BEEBUS_MAX_RX_BYTES_PER_LOOP` | 1024 bytes drained per `loop()` |
+| `BEEBUS_MAX_RX_BYTES_PER_LOOP` | 2050 bytes (one longest wire frame) drained per `loop()` |
 
 The per-loop bound is what keeps a flooded node responsive: leftover bytes stay
 in the transport and are taken next call, so the application loop still runs.

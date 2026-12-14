@@ -212,7 +212,10 @@ own.
 ### Datagram boundaries
 
 Datagram transports present a byte stream by draining exactly **one datagram at
-a time**, so frames never straddle the read buffer. Beyond that, the framer
+a time**, so frames never straddle the read buffer. A datagram holds one frame
+as it travels, escaped and flagged, so the receive buffer is
+`BEEBUS_MAX_WIRE_FRAME` (2050 bytes with the default 1024-byte frames); a
+transport of your own must accept datagrams that large. Beyond that, the framer
 resynchronises on the flag byte, so a datagram boundary needs no special
 handling anywhere in the core.
 
