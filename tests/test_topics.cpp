@@ -213,10 +213,23 @@ void subscriberRestarts(const Restart& how) {
         net.as(2, [&]() { REQUIRE(bb_accepted(back.subscribe(2, 4000, 0.0f, 0, how.qos))); });
     }
 
-    // The tick arrives, and goes on arriving.
+    // The tick arrives, and keeps up: within a few cycles of the counter,
+    // and soon. Values the publisher was still sending to the old instance
+    // reach the new one before its subscription does; counted as the start
+    // of its stream, they had every value of the real one discarded as a
+    // stale copy until the count came round (128 values: seconds).
     CHECK(net.runUntil([&]() { return seen > 0; }, 3000));
-    const int32_t first = seen;
-    CHECK(net.runUntil([&]() { return seen > first + 20; }, 3000));
+    int32_t worst = 0;
+    for (int i = 0; i < 40; i++) {   // Two seconds, every 50 ms
+        net.runMs(50);
+        if (counter - seen > worst) worst = counter - seen;
+    }
+    CHECK(worst <= 5);
+    if (worst > 5) {
+        NOTE("%s%s%s %s: fell %d values behind", how.removed ? "removed" : "blink",
+             how.bulk ? ", bulk" : "", how.subscribeLate ? ", late" : "",
+             how.qos == BeeBusQoS::Live ? "live" : "confirmed", (int)worst);
+    }
     net.onStep = nullptr;
 }
 

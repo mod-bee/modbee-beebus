@@ -64,6 +64,12 @@ sections and the `BULK` header byte mean nothing to it.
   when the restart is noticed: `OPEN` and `OPEN_OK` carry the sender's session,
   so the restart is known before the tunnel is set up, and a restart spares
   our own `OPEN`s not yet answered.
+- A subscriber that restarts gets its topics again at once. The publisher,
+  not yet aware of the restart, went on sending to the old instance, and the
+  new one counted those values as the start of the stream: every value of
+  its own subscription was then discarded as a stale copy until the count
+  came round, 128 values later. The first answer to a subscription now
+  starts its count.
 - The frame debug decoder shows the `BULK` byte and its peer.
 - `removeTopic()` on a served topic unserves it; the same id could not be
   served again before.

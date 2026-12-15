@@ -359,8 +359,19 @@ uint8_t BeeBusTopicHandler::handleSuback(const BeeBusTopicPdu& pdu, uint8_t srcN
             reason = BEEBUS_TOP_ERR_TYPE;
             result = bb_topicReasonToResult(reason);
         } else {
-            map.remoteAt(index).flags =
-                (uint8_t)(map.remoteAt(index).flags | BEEBUS_REMOTE_F_SUBSCRIBED);
+            BeeBusRemoteTopic& held = map.remoteAt(index);
+            // The first answer to a subscription starts its count. What was
+            // counted before it belongs to another stream: the publisher may
+            // have been sending to this node's previous instance (a restart
+            // it had not heard of yet), whose numbers mean nothing to the
+            // subscription it has just made. Measured against them, every
+            // value of the new one read as a stale copy and was discarded
+            // until the count came round, 128 values later. An answer to a
+            // subscription already standing (a retry's) changes nothing.
+            if ((held.flags & BEEBUS_REMOTE_F_SUBSCRIBED) == 0) {
+                held.flags = (uint8_t)(held.flags & ~BEEBUS_REMOTE_F_SEQ);
+            }
+            held.flags = (uint8_t)(held.flags | BEEBUS_REMOTE_F_SUBSCRIBED);
             apply = pdu.hasValue;
         }
     }
