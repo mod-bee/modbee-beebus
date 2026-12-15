@@ -75,6 +75,9 @@ struct BeeBusConfig {
     uint8_t  tunnelWindow          = BEEBUS_AUTO; // 4 segments in flight
     uint8_t  rotationsTunnelResend = BEEBUS_AUTO; // 2 own turns
     uint8_t  tunnelRetries         = BEEBUS_AUTO; // 8
+
+    // Frames
+    uint16_t maxFrameBytes = BEEBUS_AUTO;         // BEEBUS_MAX_TX_BUFFER, 1024
 };
 ```
 
@@ -178,10 +181,28 @@ config.maxRetries = 4;
 Default **2**. Applies to operations and to token passes.
 
 Raising it makes the network more patient on a lossy link, at the cost of taking
-longer to notice a genuinely dead node — the token reclaim window is derived
-from the retry budget, so it grows with this number. Anything above
+longer to give up on a peer that has stopped answering. Anything above
 `BEEBUS_MAX_RETRIES` (255) is read as 255, because the counters that check it
 are single bytes.
+
+### `maxFrameBytes`
+
+```cpp
+config.maxFrameBytes = 240;   // a radio modem that buffers 240 bytes
+```
+
+The largest frame this node builds, in bytes before escaping: 128
+(`BEEBUS_FRAME_START_BYTES`) up to `BEEBUS_MAX_TX_BUFFER` (1024). `BEEBUS_AUTO`
+is the build's buffer size.
+
+It is a ceiling, not the size frames are. A node starts at 128 bytes and doubles
+each time a pass after a frame that filled at least half of that is taken first
+time by its successor, once it has measured what a byte costs on the link; a
+pass after a longer frame that has to be retried halves it again. That finds by
+itself what a radio modem whose air is slower than its serial side can carry.
+What it cannot find is a modem that silently drops the end of a frame longer
+than its buffer: set this under the buffer for one of those. A single section
+larger than the setting still goes, alone in its frame.
 
 ### `maxPendingOps` and `maxPendingResponses`
 
@@ -376,7 +397,8 @@ agree.**
 | `BEEBUS_MAX_RX_BUFFER` / `TX_BUFFER` | 1024 | `BeeBusTypes.h` |
 | `BEEBUS_MAX_RX_BYTES_PER_LOOP` | 2050 (one longest wire frame) | `BeeBusTypes.h` |
 | `BEEBUS_ROTATIONS_BULK_LAPSE` | 2 | `BeeBusTiming.h` |
-| `BEEBUS_BULK_MAX_MS` | 30000 | `BeeBusTiming.h` |
+| `BEEBUS_ROTATIONS_BULK_HOLD` / `_MAX` | 16 / 64 | `BeeBusTiming.h` |
+| `BEEBUS_FRAME_START_BYTES` | 128 | `BeeBusTiming.h` |
 | `BEEBUS_TOPIC_SCAN_PER_LOOP` | 32 | `BeeBusTopicMap.h` |
 | `BEEBUS_TOPIC_WALK_PER_LOOP` | 1024 | `BeeBusTopicMap.h` |
 | `BEEBUS_TOPIC_FLUSH_PER_TURN` | 4 | `BeeBusTopicTypes.h` |
@@ -497,9 +519,11 @@ BeeBusConfig config;
 config.enableFailSafe      = true;
 config.initialListenPeriod = 10000; // Joining takes longer out here
 config.maxRetries          = 4;
+config.maxFrameBytes       = 240;   // Only if the modem buffers less than a frame
 ```
 
-The timing needs nothing. The gap comes from the line, and the response window
+The timing needs nothing, and nor does the frame size below the modem's buffer:
+frames start small and grow as the link carries them. The gap comes from the line, and the response window
 widens by however much answering out here turns out to cost — which on a radio
 is the whole point. Spend your effort on deadbands and intervals instead; see
 [12 - Best practices](12-best-practices.md).

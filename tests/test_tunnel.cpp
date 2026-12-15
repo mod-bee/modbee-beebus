@@ -6,6 +6,8 @@
 #include "stream_pump.h"
 
 #include <cstring>
+#include <cstdio>
+#include <cstdlib>
 
 using sim::SimNetwork;
 
@@ -394,4 +396,151 @@ BB_TEST(tunnel_flow_control) {
     CHECK(flow.intact());
     CHECK_EQ(flow.received(), total);
     net.onStep = nullptr;
+}
+
+namespace {
+
+// Over a radio: transparent modems, a serial side and an air side, a delay
+// between modems with jitter on it, loss at each receiver. A gateway's session
+// runs request and answer, as an IDE does through it; then a stream each way;
+// then the peer falls silent and the tunnel says so. Nothing is configured for
+// the link: every window and the frame size are what the nodes measure.
+//
+// BB_SEED picks the run, BB_MAXFRAME sets maxFrameBytes, BB_FRAMES lists every
+// frame as it goes on the air, BB_TRACE prints every node's debug output.
+struct RadioLink {
+    const char* name;
+    uint32_t serialBps;
+    uint32_t airBps;
+    uint32_t delayUs;
+    uint32_t jitterUs;
+    double loss;
+    uint8_t nodes;
+};
+
+void runOverRadio(const RadioLink& link) {
+    SimNetwork net(link.serialBps, getenv("BB_SEED") ? (uint64_t)atoi(getenv("BB_SEED")) : 5);
+    net.stepUs = 500;
+    sim::SimRadio radio;
+    radio.airBitsPerSecond = link.airBps;
+    radio.delayUs = link.delayUs;
+    radio.jitterUs = link.jitterUs;
+    net.medium.setRadio(radio);
+    if (getenv("BB_FRAMES")) net.medium.onTransmit = [&net](const sim::SimTransport*, const uint8_t* data, size_t len) {
+        const std::vector<uint8_t> body = sim::unescapeFrame(data, len);
+        if (body.size() > BEEBUS_HDR_FLAGS)
+            fprintf(stderr, "F %8.3f %u->%u %4zu B flags %02x\n", net.nowMs() / 1000.0, (unsigned)body[BEEBUS_HDR_SRC],
+                    (unsigned)body[BEEBUS_HDR_SRC + 1], body.size(), (unsigned)body[BEEBUS_HDR_FLAGS]);
+    };
+    BeeBusConfig config;
+    if (getenv("BB_MAXFRAME")) config.maxFrameBytes = (uint16_t)atoi(getenv("BB_MAXFRAME"));
+    BeeBusAPI& gw = net.add(1, config);
+    BeeBusAPI& plc = net.add(2, config);
+    for (uint8_t id = 3; id <= link.nodes; id++) net.add(id, config);
+    static SimNetwork* traced = nullptr;
+    traced = &net;
+    if (getenv("BB_TRACE")) {
+        for (size_t i = 0; i < net.size(); i++) {
+            net.node(i).onDebug([](const char* category, const char* message) {
+                if (strncmp(message, "TX", 2) == 0 || strncmp(message, "RX", 2) == 0) return;
+                fprintf(stderr, "[%8.3f] %s %s\n", traced->nowMs() / 1000.0, category, message);
+            });
+        }
+    }
+    REQUIRE(net.formRing(600000));
+    net.medium.setLoss(link.loss);
+    NOTE("%s: ring of %u formed, rotation %u ms", link.name, (unsigned)link.nodes, (unsigned)gw.getRotationTime());
+
+    Acceptor accept;
+    accept.install(plc);
+    const int h = gw.tunnelOpen(2, 1);
+    REQUIRE(h >= 0);
+    REQUIRE(net.runUntil([&]() { return stateIs(gw, h, BeeBusTunnelState::Open); }, 300000));
+
+    // Request and answer, 800 bytes each, ten times.
+    const size_t size = 800;
+    uint8_t buf[1024];
+    uint64_t longest = 0, total = 0;
+    int answered = 0;
+    for (int round = 0; round < 10; round++) {
+        for (size_t i = 0; i < size; i++) buf[i] = (uint8_t)(round * 31 + i);
+        size_t sent = 0, got = 0, back = 0, heard = 0;
+        bool ok = true;
+        const uint64_t t0 = net.nowMs();
+        const bool done = net.runUntil([&]() {
+            if (sent < size) sent += gw.tunnelWrite(h, buf + sent, size - sent);
+            uint8_t in[1024];
+            for (size_t k; (k = plc.tunnelRead(accept.handle, in, sizeof in)) > 0;) {
+                for (size_t i = 0; i < k; i++) ok = ok && in[i] == (uint8_t)(round * 31 + got + i);
+                got += k;
+            }
+            if (got == size && back < size) back += plc.tunnelWrite(accept.handle, buf + back, size - back);
+            for (size_t k; (k = gw.tunnelRead(h, in, sizeof in)) > 0;) heard += k;
+            return heard == size;
+        }, 600000);
+        const uint64_t ms = net.nowMs() - t0;
+        if (!done || !ok) break;
+        answered++;
+        total += ms;
+        if (ms > longest) longest = ms;
+    }
+    CHECK_EQ(answered, 10);
+    CHECK(gw.tunnelState(h) == BeeBusTunnelState::Open);
+    NOTE("%s: request and answer of 800 B, %d of 10, %.1f s on average, %.1f s the longest; "
+         "%u resends at the gateway, %u at the node, the channel's longest queue %.1f s",
+         link.name, answered, answered ? total / 1000.0 / answered : 0.0, longest / 1000.0,
+         (unsigned)gw.tunnelRetransmissions(), (unsigned)plc.tunnelRetransmissions(),
+         net.medium.radioQueueMaxNs / 1e9);
+
+    // 8 KB each way at once.
+    StreamPump up(gw, h, plc, accept.handle, 8 * 1024, 31);
+    StreamPump down(plc, accept.handle, gw, h, 8 * 1024, 37);
+    net.onStep = [&]() { up.pump(); down.pump(); };
+    const uint64_t s0 = net.nowMs();
+    const uint64_t busy0 = net.medium.busyNs, bytes0 = net.medium.bytesCarried, frames0 = net.medium.framesCarried;
+    CHECK(net.runUntil([&]() { return up.done() && down.done(); }, 1800000));
+    const uint64_t streamMs = net.nowMs() - s0;
+    CHECK(up.intact());
+    CHECK(down.intact());
+    NOTE("%s: 8 KB each way in %.1f s, %.0f B/s each way; the air busy %.0f%%, %llu bytes in %llu frames, "
+         "frames up to %u B",
+         link.name, streamMs / 1000.0, 8 * 1024 * 1000.0 / (double)(streamMs ? streamMs : 1),
+         (net.medium.busyNs - busy0) / 1e6 / (double)(streamMs ? streamMs : 1) * 100.0,
+         (unsigned long long)(net.medium.bytesCarried - bytes0), (unsigned long long)(net.medium.framesCarried - frames0),
+         (unsigned)gw.getFrameLimit());
+
+    // The node falls silent mid-transfer: the tunnel fails.
+    StreamPump more(gw, h, plc, accept.handle, 64 * 1024, 41);
+    net.onStep = [&]() { more.pump(); };
+    net.runMs(20000);
+    net.transport(1).setMuted(true);
+    const uint64_t mutedAt = net.nowMs();
+    CHECK(net.runUntil([&]() { return stateIs(gw, h, BeeBusTunnelState::Failed); }, 1800000));
+    net.onStep = nullptr;
+    NOTE("%s: silent peer, Failed after %.1f s", link.name, (net.nowMs() - mutedAt) / 1000.0);
+}
+
+} // namespace
+
+// A LoRa-class link: 9600 to the modem, 1200 on the air, 300 ms between modems
+// with 200 ms of jitter, 5% lost, a ring of three.
+BB_TEST(tunnel_over_radio) {
+    runOverRadio({"radio", 9600, 1200, 300000, 200000, 0.05, 3});
+}
+
+// The serial side as slow as the air: the modem never queues more than the
+// packet overhead adds.
+BB_TEST(tunnel_over_radio_1200) {
+    runOverRadio({"radio 1200/1200", 1200, 1200, 300000, 200000, 0.05, 3});
+}
+
+// A mesh: every frame relayed over several hops, so a second between modems
+// with most of a second of jitter, and five nodes sharing the air.
+BB_TEST(tunnel_over_mesh) {
+    runOverRadio({"mesh", 9600, 1200, 1000000, 800000, 0.05, 5});
+}
+
+// The same radio with nothing lost: what queueing alone costs.
+BB_TEST(tunnel_over_radio_clean) {
+    runOverRadio({"radio, no loss", 9600, 1200, 300000, 200000, 0.0, 3});
 }

@@ -17,8 +17,23 @@ bool BeeBusProtocol::isMember(uint8_t nodeID) const {
     return false;
 }
 
-void BeeBusProtocol::observeFrame(const BeeBusHeader& header, bb_time_t airMs) {
+void BeeBusProtocol::updateCarriedByteTime() {
+    if (_io == nullptr) return;
+
+    // Hops between other nodes first: each is one frame and one turnaround.
+    // Our own passes are two frames, ours and the answer, and wait out the
+    // link's delay twice, so the two are not points on one line. In a ring of
+    // two nobody else's hop is ever heard here, and they are all there is.
+    if (_rateFit.ready()) {
+        _io->setCarriedByteTimeUs(_rateFit.byteTimeUs());
+    } else if (_ownRateFit.ready()) {
+        _io->setCarriedByteTimeUs(_ownRateFit.byteTimeUs());
+    }
+}
+
+void BeeBusProtocol::observeFrame(const BeeBusHeader& header, bb_time_t airMs, uint16_t wireBytes) {
     _lastFrameAirMs = airMs;
+    _lastFrameWireBytes = wireBytes;
     const uint8_t src = header.srcNodeID;
     const uint8_t next = header.successorID;
 
@@ -52,6 +67,16 @@ void BeeBusProtocol::observeFrame(const BeeBusHeader& header, bb_time_t airMs) {
         // seconds, solicitation windows grew with it, and the ring slowed to a
         // turn every few seconds and stayed there long after the loss cleared.
         const bool repeated = header.has(BEEBUS_HDR_REPEAT);
+
+        // Every clean hop, whatever its length, is a point on the line whose
+        // slope is what a byte costs the link (BeeBusRateFit). Taken before the
+        // frame's own time is subtracted, which is what that slope prices.
+        if (plausible && !repeated && wireBytes != 0 && hop <= BEEBUS_TIMING_CEILING_MS &&
+            _io != nullptr) {
+            _rateFit.add(wireBytes, (uint32_t)hop * 1000u);
+            updateCarriedByteTime();
+        }
+
         if (plausible && !repeated && hop <= BEEBUS_TIMING_CEILING_MS) {
             _observedHop.addSample(hop);
 
@@ -67,6 +92,21 @@ void BeeBusProtocol::observeFrame(const BeeBusHeader& header, bb_time_t airMs) {
         }
     }
     _hopSuccessor = 0;
+
+    // Whether this frame is a turn of its sender's this node has not heard
+    // yet, decided before it is recorded as heard. Recording it first made
+    // every turn look known, and the two tests below that depend on it (two
+    // tokens; a pass confirmed) never saw a fresh one.
+    const bool freshPass = next != 0 && next != src &&
+                           !isKnownTurn(src, header.has(BEEBUS_HDR_TURN));
+    // A pass is confirmed only by a turn that began after it, and a REPEAT
+    // began before: it is the resend of a pass its sender made earlier. With
+    // one parity bit per sender, a node that missed that earlier pass takes the
+    // resend for a turn it has not heard, and on a link that queues the resend
+    // can arrive after our own pass, which then counts as taken while the
+    // token went nowhere. Unconfirmed, the pass is retried, which costs a frame
+    // when the turn was in fact new; confirmed wrongly, the token is lost.
+    _lastFrameFreshTurn = freshPass && !header.has(BEEBUS_HDR_REPEAT);
 
     if (next != 0 && next != src) {
         noteTurnSeen(src, header.has(BEEBUS_HDR_TURN));
@@ -102,11 +142,13 @@ void BeeBusProtocol::observeFrame(const BeeBusHeader& header, bb_time_t airMs) {
     // node taking the token afresh flips it. Standing down for a copy leaves
     // the ring with no token at all until somebody reclaims one, and the churn
     // while that happens evicts members and discards their pending work.
-    const bool freshPass = next != 0 && next != src &&
-                           !isKnownTurn(src, header.has(BEEBUS_HDR_TURN));
-
+    // And not for a retransmission: a REPEAT is a pass made before, sent again
+    // because its sender has not yet heard it taken. On a link that queues or
+    // loses frames this node may hear the repeat of a pass whose first copy it
+    // missed, after the token has gone round to it; it says nothing about a
+    // second token, and standing down for it leaves the ring with none.
     if (_state == BeeBusState::HoldingToken && next != 0 && next != _nodeID &&
-        freshPass && isMember(src)) {
+        freshPass && !header.has(BEEBUS_HDR_REPEAT) && isMember(src)) {
         BEEBUS_DEBUG_PROTOCOL("TOKEN: Node %d is passing one too, dropping ours", src);
         reportError(BeeBusError::DuplicateToken, "Duplicate token detected, standing off");
         _tokenReceivedForUs = false;
@@ -513,16 +555,21 @@ uint8_t BeeBusProtocol::memberRank() const {
 
 // --- Token ---
 void BeeBusProtocol::handleTokenReceived(uint8_t fromNodeID, bool addressedToUs) {
-    (void)addressedToUs;
 
     // Any token frame heard while passing confirms the pass. Narrowing it to
     // the successor alone turns a single lost frame into a retry and a
     // duplicate token, since the next frame heard is then from further round.
     // Membership itself is learnt in observeFrame, from the chain.
-    if (_state == BeeBusState::PassingToken) {
+    // Only a turn not heard before: a link that queues (a radio whose air is
+    // slower than its serial side, a mesh) delivers frames sent before our
+    // pass after it, and an old turn heard late says nothing about where the
+    // token is now.
+    if (_state == BeeBusState::PassingToken && (_lastFrameFreshTurn || addressedToUs)) {
         _tokenConfirmed = true;
         _confirmedBy = fromNodeID;
         _confirmAirMs = _lastFrameAirMs;
+        _confirmFresh = _lastFrameFreshTurn;
+        _confirmWireBytes = _lastFrameWireBytes;
         _tokenRetryCount = 0;
     }
 }
@@ -570,6 +617,9 @@ bool BeeBusProtocol::isRepeatedTurn(const BeeBusHeader& header) {
 
 void BeeBusProtocol::noteTokenAcquired() {
     const bb_time_t now = bb_millis();
+
+    // A new turn: where its pass goes is decided afresh.
+    _turnSuccessor = 0;
 
     // Rotations, not milliseconds: the store-and-forward settle window has to
     // mean the same thing on a wired segment and on a radio.
@@ -837,12 +887,15 @@ bb_time_t BeeBusProtocol::getRejoinTimeout() const {
 }
 
 uint8_t BeeBusProtocol::reclaimRotations() const {
-    // A node may hold the token for its first attempt and every retry after it,
-    // each of them worth up to rotationsTokenGiveUp rotations. Only
-    // once all of that has gone by without a frame is the token actually lost.
-    const uint32_t budget = (uint32_t)bb_setting<uint8_t>(_config.rotationsTokenGiveUp, BEEBUS_ROTATIONS_TOKEN_GIVEUP) *
-                            ((uint32_t)bb_retryLimit(_config.maxRetries) + 1u);
-    const uint32_t total = budget + bb_setting<uint8_t>(_config.rotationsReclaim, BEEBUS_ROTATIONS_RECLAIM);
+    // The longest the ring is ever legitimately silent is one wait for a pass
+    // to be taken, which no node lets run past rotationsTokenGiveUp rotations
+    // (passAllowanceCeiling). Every retry is a frame and starts the quiet over,
+    // so the retry budget does not add up here: counting it, the ring stood
+    // with no token for ten rotations, and on a slow radio a rotation's
+    // allowance is tens of seconds. The margin over that wait is for the
+    // waiting node's estimate of a rotation differing from this one's.
+    const uint32_t total = (uint32_t)bb_setting<uint8_t>(_config.rotationsTokenGiveUp, BEEBUS_ROTATIONS_TOKEN_GIVEUP) +
+                           bb_setting<uint8_t>(_config.rotationsReclaim, BEEBUS_ROTATIONS_RECLAIM);
     return total > 255u ? 255u : (uint8_t)total;
 }
 

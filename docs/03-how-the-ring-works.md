@@ -101,18 +101,27 @@ never removed by the retry path. Silence removes nodes, not retries.
 
 ### If the token is lost entirely
 
-Every member may regenerate it, but not at the same moment. Each waits its own
-rank's worth of reclaim windows, so the lowest-numbered member goes first and
-the next only if it does not. Restricting reclaim to one node would make that
-node a single point of failure for the whole network.
+The lowest-numbered member regenerates it, so two members never do it at once.
+It does so when the ring has been *quiet* for longer than any pass may
+legitimately take: one wait for a pass to be taken (`rotationsTokenGiveUp`) plus
+a margin (`rotationsReclaim`), counted in rotations as measured. Retries do not
+add up, because a node retrying a pass transmits each time, and every frame
+starts the quiet over; regenerating underneath it would put a second token on
+the bus. `getTokenReclaimTimeout()` says how long that is on a given ring.
 
-A member only reclaims when the bus has actually gone *quiet*. A node retrying a
-pass is transmitting the whole time, and regenerating underneath it would put a
-second token on the bus.
+That is well inside the window after which a silent member is dropped, so a
+token lost with the node that held it comes back before anyone has been given
+up on. If the lowest member is the one that died, the others drop it when that
+window runs out, and the next lowest then reclaims. Every other member rejoins
+if no turn has come for `rotationsRejoin` rotations.
 
 If two tokens do end up circulating — say a frame was lost at exactly the wrong
 moment — a node that hears somebody else passing the token while it holds one
-drops its own. The other token is demonstrably circulating; ours is the
+drops its own. Not for a `REPEAT`: that is a pass made earlier, sent again
+because its sender has not yet heard it taken, and on a link that queues frames
+it can arrive after the token has moved on. It says nothing about a second
+token. For the same reason a repeat never confirms that a pass of ours was
+taken, unless it is addressed to us. The other token is demonstrably circulating; ours is the
 expendable one. IEEE 802.4 resolves it the same way.
 
 ## Joining: gap solicitation
@@ -408,9 +417,9 @@ controller through a [tunnel](14-tunnels.md)) can ask the rest of the ring to
 stand back for a while:
 
 ```cpp
-gateway.setBulk(CONTROLLER, 10000);   // renew while the transfer runs; capped at 30 s
+gateway.setBulk(CONTROLLER);   // renew while the transfer runs
 ...
-gateway.clearBulk();                  // or let it run out
+gateway.clearBulk();           // or let it run out
 ```
 
 While it is set, every frame the holder sends carries `BULK` and the peer's ID

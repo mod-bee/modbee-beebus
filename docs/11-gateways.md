@@ -407,7 +407,7 @@ For a program download or an upload, which moves tens of kilobytes, set
 **bulk mode** around the transfer:
 
 ```cpp
-field.setBulk(CONTROLLER, 10000);   // renew every few seconds while it runs
+field.setBulk(CONTROLLER);   // renew while it runs
 ```
 
 The rest of the ring then sends only what it owes and its urgent topics until

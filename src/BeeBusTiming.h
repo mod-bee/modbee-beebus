@@ -120,10 +120,12 @@ inline T bb_setting(T configured, T builtIn) {
 // the membership window so a stalled pass never approaches it.
 #define BEEBUS_ROTATIONS_STILL_THERE    4
 
-// Dead air before a member regenerates the token, over and above the whole
-// retry budget the holder is entitled to. Regenerating while that node is still
-// legitimately retrying puts a second token on the bus and resets the retry
-// count that was about to conclude its successor had gone.
+// Dead air before a member regenerates the token, over and above the longest
+// single wait for a pass to be taken (TOKEN_GIVEUP). Retries are frames and
+// restart the quiet, so only one wait counts. The margin is for the waiting
+// node's estimate of a rotation differing from the reclaiming node's: a
+// second token on the bus resets the retry count that was about to conclude
+// its successor had gone.
 #define BEEBUS_ROTATIONS_RECLAIM        4
 
 #define BEEBUS_ROTATIONS_REJOIN        30   // Grace for a ring healing itself
@@ -134,9 +136,25 @@ inline T bb_setting(T configured, T builtIn) {
 // the ring within two rotations.
 #define BEEBUS_ROTATIONS_BULK_LAPSE     2
 
-// The longest one setBulk() holds the ring for. A transfer renews it while it
-// runs; a caller that forgets frees the ring after this, not never.
-#define BEEBUS_BULK_MAX_MS          30000
+// This node's own turns one setBulk() holds the ring for when the caller does
+// not say, and the most it may ask for. A transfer renews it while it runs; a
+// caller that forgets frees the ring after this many turns, not never. Turns,
+// as every other window, so the hold is as long on a slow radio as the same
+// number of frames is there, and no longer on a fast wire.
+#define BEEBUS_ROTATIONS_BULK_HOLD     16
+#define BEEBUS_ROTATIONS_BULK_HOLD_MAX 64
+
+// The largest frame a node builds before the link has shown it carries more:
+// eight control frames' worth. It doubles each time a pass after a frame that
+// filled at least half of it is answered first time by the successor, up to
+// the configured maxFrameBytes, and halves when a pass after a longer frame
+// than this has to be retried -- TCP's slow start, applied to the frame. It
+// grows only once what a byte costs has been measured (BeeBusRateFit), since
+// the allowance for a larger frame is priced with that cost. A radio modem whose
+// air is slower than its serial line holds frames back by a cost nothing on
+// the line shows; frames that grow only as fast as the link proves it can
+// carry them never cost the ring a member to find that out.
+#define BEEBUS_FRAME_START_BYTES    (8 * BEEBUS_CONTROL_FRAME_MAX)
 
 // Token passes a node may hear go by without one being addressed to it before
 // it concludes the ring is running without it. Evidence rather than a timeout:
@@ -333,3 +351,61 @@ private:
     BeeBusEstimator _entries[BEEBUS_HOP_TABLE_NODES + 1];
 };
 
+// What a byte costs the link, from the hops this node hears: each one ends
+// when the answering frame has finished arriving, so the longer that frame the
+// later it ends, and by however long the link takes over each byte. Fitted as a
+// straight line, hop time against frame length, over the hops heard; its slope
+// is the byte time. On a wire that is the line's rate. Through a radio modem
+// whose air is slower than its serial side it is the air's, which nothing on
+// the serial side shows: a frame shorter than the modem's packet comes out of
+// it whole, at the serial rate, once it has crossed the air.
+//
+// Least squares in integers, the sums halved when they reach their count so
+// the fit follows a link that changes. Ready once enough hops of different
+// lengths have been heard; a ring passing nothing but tokens has nothing to
+// fit, and the line's rate stands.
+#define BEEBUS_RATE_FIT_SAMPLES     64
+
+class BeeBusRateFit {
+public:
+    void reset() { _n = 0; _sx = _sy = _sxx = _sxy = 0; }
+
+    // A hop that ended with a frame of `bytes` on the wire, `us` after it began.
+    void add(uint32_t bytes, uint32_t us) {
+        if (_n >= BEEBUS_RATE_FIT_SAMPLES) {
+            _n /= 2;
+            _sx /= 2;
+            _sy /= 2;
+            _sxx /= 2;
+            _sxy /= 2;
+        }
+        _n++;
+        _sx += bytes;
+        _sy += us;
+        _sxx += (int64_t)bytes * bytes;
+        _sxy += (int64_t)bytes * us;
+    }
+
+    // Whether the hops heard say anything about a byte's cost: enough of them,
+    // and of lengths spread by at least a control frame, which separates a
+    // token from anything carrying data.
+    bool ready() const {
+        if (_n < 2 * BEEBUS_ESTIMATOR_WARMUP) return false;
+        return spread() >= (int64_t)_n * _n * BEEBUS_CONTROL_FRAME_MAX * BEEBUS_CONTROL_FRAME_MAX;
+    }
+
+    // Microseconds a byte costs, once ready(). Zero from a link where bytes
+    // cost less than hops are timed to, a wire, which is a measurement too:
+    // what they cost is the line's.
+    uint32_t byteTimeUs() const {
+        if (!ready()) return 0;
+        const int64_t slope = ((int64_t)_n * _sxy - _sx * _sy) / spread();
+        return slope > 0 ? (uint32_t)slope : 0;
+    }
+
+private:
+    int64_t spread() const { return _n * _sxx - _sx * _sx; }
+
+    int64_t _n = 0;
+    int64_t _sx = 0, _sy = 0, _sxx = 0, _sxy = 0;
+};

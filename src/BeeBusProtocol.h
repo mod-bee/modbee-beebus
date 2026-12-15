@@ -83,7 +83,7 @@ public:
     // Applies everything learnt from a frame this node did not send: another
     // ring on the bus, who is taking part in ours, and when each was last heard.
     // `airMs` is how long the frame took to arrive, the line time of its bytes.
-    void observeFrame(const BeeBusHeader& header, bb_time_t airMs = 0);
+    void observeFrame(const BeeBusHeader& header, bb_time_t airMs = 0, uint16_t wireBytes = 0);
 
     // A token has just been handed to nodeID, by us or by anybody. Opens the hop
     // being timed; the successor's next frame closes it.
@@ -165,6 +165,20 @@ public:
 
     void noteTurnSeen(uint8_t nodeID, bool parity) {
         _lastTurnSeen[nodeID] = (uint8_t)(parity ? 2 : 1);
+        forgetTurn(nodeID, !parity);
+    }
+
+    // A node's turns alternate their bit, so once one of its frames with this
+    // bit has been heard, its next with the other bit is a new turn and not a
+    // copy of the last: the copy memory for that bit is over, however recent.
+    // Without this, a rotation estimate still long from a busier spell (or a
+    // restart) held a genuine turn inside the copy window, and the pass was
+    // ignored until its sender retried it.
+    void forgetTurn(uint8_t nodeID, bool parity) {
+        const uint16_t stamp = (uint16_t)(((uint16_t)nodeID << 1) | (parity ? 1u : 0u));
+        for (uint8_t i = 0; i < BEEBUS_TURN_HISTORY; i++) {
+            if (_turnHistory[i] == stamp) _turnHistory[i] = 0;
+        }
     }
 
     // Our turn has been handed back, so the pass was never heard. Retransmits
@@ -482,11 +496,12 @@ public:
     // invites nobody, so the ring's turns go to the transfer. The two ends of
     // the transfer carry on as normal.
     //
-    // Held for at most BEEBUS_BULK_MAX_MS, renewed by the caller while the
-    // transfer runs. Heard bulk lapses after two rotations without it, so a
+    // Held for `turns` of this node's own turns (BEEBUS_AUTO:
+    // BEEBUS_ROTATIONS_BULK_HOLD, at most BEEBUS_ROTATIONS_BULK_HOLD_MAX),
+    // renewed by the caller while the transfer runs. Heard bulk lapses after two rotations without it, so a
     // gateway that dies mid-transfer holds the ring for two rotations and no
     // longer.
-    bool setBulk(uint8_t peerNode, uint32_t durationMs);
+    bool setBulk(uint8_t peerNode, uint8_t turns = BEEBUS_AUTO);
     void clearBulk();
 
     // Whether a bulk transfer is running on this ring, this node's own or one
@@ -538,8 +553,8 @@ public:
     bb_time_t getMembershipCheckInterval() const;
     bb_time_t getReclaimTimeout() const;
 
-    // Rotations of dead air before the token counts as lost: the holder's whole
-    // retry budget plus a margin.
+    // Rotations of dead air before the token counts as lost: the longest single
+    // wait for a pass to be taken, plus a margin.
     uint8_t reclaimRotations() const;
     bb_time_t getTokenPassTimeout(uint8_t nodeID) const;
 
@@ -641,7 +656,7 @@ private:
     bool ownBulkActive() const;
     bool heardBulkActive() const;
     uint8_t _ownBulkPeer = 0;        // The peer of our own transfer, 0 when none
-    bb_time_t _ownBulkUntil = 0;
+    uint8_t _ownBulkTurns = 0;       // Own turns the hold has left
     uint8_t _heardBulkHolder = 0;    // Whose transfer was last heard, 0 when none
     uint8_t _heardBulkPeer = 0;
     bb_time_t _heardBulkAt = 0;
@@ -770,6 +785,15 @@ private:
     bb_time_t _hopWindowMs;
     bool _rotationSampleValid;
     bool _hopSampleValid;
+    uint16_t _passFrameLen = 0;      // Wire bytes of the frame the pending pass followed
+    bool _lastFrameFreshTurn = false; // The frame observeFrame last saw was a turn not heard before
+    BeeBusRateFit _rateFit;          // Hop time against frame length: what a byte costs
+    BeeBusRateFit _ownRateFit;       // The same from our own passes, two frames each
+    uint16_t _lastFrameWireBytes = 0;
+    uint16_t _confirmWireBytes = 0;
+    void updateCarriedByteTime();
+    uint8_t _turnSuccessor = 0;      // Where this turn's pass goes, once decided
+    bool _passRetried = false;       // The pending pass has needed a retry
 
     // Cleared only by a token-pass retry. The observed estimate keeps rotations
     // lengthened by a membership change or reclaim, which are the ring running
@@ -798,6 +822,7 @@ private:
     // less often (successorVisitInterval) and be starved of turns.
     bb_time_t _lastFrameAirMs = 0;
     bb_time_t _confirmAirMs = 0;
+    bool _confirmFresh = false;   // The pass was confirmed by a turn not heard before
     uint8_t _pendingSuccessor;
     uint8_t _tokenRetryCount;
     uint16_t _passesWithoutTurn;
@@ -933,6 +958,7 @@ private:
     bb_time_t _lastMemberTimeoutCheck;
 
     bb_time_t _stateEntryTime;
+    bb_time_t _memberSince = 0;   // When this node last went to waiting for a turn
 
     // Set once another node has been heard using our ID, and when it was last
     // heard. The timestamp both paces the error report, which would otherwise

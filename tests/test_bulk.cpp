@@ -25,6 +25,8 @@ struct FrameCounts {
     uint64_t sent[8] = {};
     uint64_t solicits[8] = {};
     uint64_t withBulk[8] = {};
+    uint64_t bulkTurns[8] = {};   // Turns, by the alternating turn bit, whose frames said bulk
+    int lastTurn[8] = {-1, -1, -1, -1, -1, -1, -1, -1};
     void reset() { *this = FrameCounts(); }
 };
 
@@ -37,7 +39,12 @@ void countFrames(SimNetwork& net, FrameCounts& counts) {
         if (src >= 8) return;
         counts.sent[src]++;
         if (body[BEEBUS_HDR_FLAGS] & BEEBUS_HDR_SOLICIT) counts.solicits[src]++;
-        if (body[BEEBUS_HDR_FLAGS] & BEEBUS_HDR_BULK) counts.withBulk[src]++;
+        if (body[BEEBUS_HDR_FLAGS] & BEEBUS_HDR_BULK) {
+            counts.withBulk[src]++;
+            const int turn = (body[BEEBUS_HDR_FLAGS] & BEEBUS_HDR_TURN) ? 1 : 0;
+            if (turn != counts.lastTurn[src]) counts.bulkTurns[src]++;
+            counts.lastTurn[src] = turn;
+        }
         (void)net;
     };
 }
@@ -78,8 +85,10 @@ BB_TEST(bulk_others_stand_back) {
     StreamPump flow(gw, h, plc, accept.handle, 1u << 30, 4);
 
     uint64_t lastTick = net.nowMs();
+    bool holding = false;   // As a gateway does: the hold renewed while the transfer runs
     net.onStep = [&]() {
         flow.pump();
+        if (holding) gw.setBulk(2);
         if (net.nowMs() - lastTick >= 50) {
             lastTick = net.nowMs();
             alarm++;
@@ -94,7 +103,8 @@ BB_TEST(bulk_others_stand_back) {
     // whose it is within a rotation.
     FrameCounts counts;
     countFrames(net, counts);
-    REQUIRE(gw.setBulk(2, 10000));
+    REQUIRE(gw.setBulk(2));
+    holding = true;
     CHECK(gw.bulkActive());
     CHECK_EQ(gw.bulkHolder(), 1);
     CHECK_EQ(gw.bulkPeer(), 2);
@@ -123,6 +133,7 @@ BB_TEST(bulk_others_stand_back) {
 
     // Ended by the holder: at once here, within a rotation everywhere, and
     // what was held goes out.
+    holding = false;
     gw.clearBulk();
     CHECK(!gw.bulkActive());
     CHECK(net.runUntil([&]() { return !sensor.bulkActive() && !panel.bulkActive(); }, 1000));
@@ -133,15 +144,15 @@ BB_TEST(bulk_others_stand_back) {
     net.medium.onTransmit = nullptr;
 
     // A peer that cannot be one.
-    CHECK(!gw.setBulk(0, 1000));
-    CHECK(!gw.setBulk(1, 1000));
-    CHECK(!gw.setBulk(255, 1000));
+    CHECK(!gw.setBulk(0));
+    CHECK(!gw.setBulk(1));
+    CHECK(!gw.setBulk(255));
     CHECK(!gw.bulkActive());
 }
 
-// A holder that stops saying so: the duration runs out without renewal, or
-// the holder disappears. Either way the others let go about two rotations
-// after they last heard it. And the duration is capped.
+// A holder that stops saying so: its turns run out without renewal, or the
+// holder disappears. Either way the others let go about two rotations after
+// they last heard it. And the hold is capped, in turns.
 BB_TEST(bulk_lapses_and_is_capped) {
     SimNetwork net(115200, 5);
     BeeBusAPI& gw = net.add(1);
@@ -150,8 +161,8 @@ BB_TEST(bulk_lapses_and_is_capped) {
     REQUIRE(net.formRing());
     net.runMs(500);
 
-    // Not renewed.
-    REQUIRE(gw.setBulk(2, 400));
+    // Not renewed: four of its own turns.
+    REQUIRE(gw.setBulk(2, 4));
     CHECK(net.runUntil([&]() { return other.bulkActive(); }, 1000));
     CHECK(net.runUntil([&]() { return !gw.bulkActive(); }, 1000));
     const uint64_t endedAt = net.nowMs();
@@ -163,7 +174,7 @@ BB_TEST(bulk_lapses_and_is_capped) {
     CHECK(net.nowMs() - endedAt < 1000);
 
     // The holder dies: silence, not a clearBulk.
-    REQUIRE(gw.setBulk(2, 20000));
+    REQUIRE(gw.setBulk(2, BEEBUS_ROTATIONS_BULK_HOLD_MAX));
     CHECK(net.runUntil([&]() { return other.bulkActive(); }, 1000));
     net.runMs(200);
     const bb_time_t rotation = other.getRotationTime();
@@ -178,13 +189,20 @@ BB_TEST(bulk_lapses_and_is_capped) {
     gw.clearBulk();
     CHECK(net.runUntil([&]() { return gw.isConnected() && gw.getMemberCount() == 3; }, 10000));
 
-    // Capped at BEEBUS_BULK_MAX_MS however long was asked for.
-    REQUIRE(gw.setBulk(2, 3600000));
-    const uint64_t setAt = net.nowMs();
-    CHECK(net.runUntil([&]() { return !gw.bulkActive(); }, BEEBUS_BULK_MAX_MS + 2000));
-    const uint64_t held = net.nowMs() - setAt;
-    CHECK(held >= BEEBUS_BULK_MAX_MS - 10 && held <= BEEBUS_BULK_MAX_MS + 10);
+    // Capped at BEEBUS_ROTATIONS_BULK_HOLD_MAX of its turns however many were
+    // asked for: counted in the frames that say so, one a turn.
+    FrameCounts counts;
+    countFrames(net, counts);
+    net.runMs(500);
+    REQUIRE(gw.setBulk(2, 255));
+    counts.reset();
+    CHECK(net.runUntil([&]() { return !gw.bulkActive(); }, 60000));
+    NOTE("asked for 255 turns: held for %u turns (%u frames)", (unsigned)counts.bulkTurns[1],
+         (unsigned)counts.withBulk[1]);
+    CHECK(counts.bulkTurns[1] >= BEEBUS_ROTATIONS_BULK_HOLD_MAX - 1 &&
+          counts.bulkTurns[1] <= BEEBUS_ROTATIONS_BULK_HOLD_MAX + 1);
     CHECK(net.runUntil([&]() { return !other.bulkActive(); }, 2000));
+    net.medium.onTransmit = nullptr;
 }
 
 // What one tunnel carries one way at 115200 baud: on a ring of two, and of
@@ -207,12 +225,15 @@ BB_TEST(tunnel_throughput) {
             REQUIRE(h >= 0);
             REQUIRE(net.runUntil([&]() { return gw.tunnelState(h) == BeeBusTunnelState::Open; },
                                  3000));
-            if (bulk) REQUIRE(gw.setBulk(2, BEEBUS_BULK_MAX_MS));
+            if (bulk) REQUIRE(gw.setBulk(2, BEEBUS_ROTATIONS_BULK_HOLD_MAX));
 
             StreamPump flow(gw, h, plc, accept.handle, total, 7);
             const uint64_t framesBefore = net.medium.framesCarried;
             const uint64_t busyBefore = net.medium.busyNs;
-            net.onStep = [&]() { flow.pump(); };
+            net.onStep = [&]() {
+                flow.pump();
+                if (bulk) gw.setBulk(2);   // Renewed while the transfer runs
+            };
             const uint64_t start = net.nowMs();
             CHECK(net.runUntil([&]() { return flow.done(); }, 120000));
             const uint64_t elapsed = net.nowMs() - start;

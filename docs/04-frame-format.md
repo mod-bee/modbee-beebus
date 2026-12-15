@@ -139,7 +139,7 @@ FLAGS = 0x4C  →  FLAG SRC NEXT 0x4C [left] [bulk peer] sections... CRC FLAG
   and every other member stands back while it hears this: it sends only what it
   owes (answers, acknowledgements) and topics marked urgent, starts nothing new
   and solicits nobody. Set on every frame the holder sends, token frames
-  included, for as long as its `setBulk()` runs; a member lets it go two
+  included, for as many of its own turns as `setBulk()` asked for; a member lets it go two
   rotations after it last heard it, or at once when the holder's frames stop
   carrying it. See [03 - How the ring works](03-how-the-ring-works.md#bulk-mode).
 

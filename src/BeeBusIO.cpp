@@ -60,6 +60,12 @@ bool BeeBusIO::begin(BeeBusTransport* transport) {
     _byteTimeUs = 0;
     _byteTimeNext = 0;
     _byteTimeCount = 0;
+    _lastTxAirMs = 0;
+    _lastTxWireLen = 0;
+    _excessNs = 0;
+    for (uint8_t i = 0; i < BEEBUS_BYTE_TIME_WINDOW; i++) _inFrameGapsUs[i] = 0;
+    _inFrameGapNext = 0;
+    _frameCap = BEEBUS_FRAME_START_BYTES;
     for (uint8_t i = 0; i < BEEBUS_BYTE_TIME_WINDOW; i++) _byteTimeRuns[i] = 0;
 
     // Clear frame queue
@@ -136,6 +142,8 @@ void BeeBusIO::processIncoming() {
             continue;
         }
 
+        noteFrameByte(arrivedUs);
+
         uint8_t value = byte;
         if (_escapePending) {
             value = byte ^ BEEBUS_ESC_XOR;
@@ -189,6 +197,7 @@ void BeeBusIO::queueAssembledFrame() {
     }
 
     CompleteFrame& frame = _frames[(_frameHead + _frameCount) % MAX_FRAME_QUEUE];
+    noteFrameEnd(frame.spanUs, frame.wireBytes);
     frame.length = _primaryRxPos;
     memcpy(frame.data, _primaryRxBuffer, frame.length);
     _frameCount++;
@@ -201,6 +210,8 @@ void BeeBusIO::processQueuedFrames() {
         const CompleteFrame& frame = _frames[_frameHead];
         _processingBuffer = frame.data;
         _processingBufferLen = frame.length;
+        _processingSpanUs = frame.spanUs;
+        _processingWireBytes = frame.wireBytes;
 
         processCompleteFrame();
 
@@ -255,7 +266,7 @@ void BeeBusIO::processCompleteFrame() {
 
     // Everything the frame says about who is taking part in which ring.
     _protocol.observeFrame(
-        header, (bb_time_t)(((uint64_t)(_processingBufferLen + 1) * lineByteTimeUs()) / 1000));
+        header, frameAirMs(), _processingWireBytes);
 
     // Whether somebody's bulk transfer is running, before the sections: a
     // node told to stand back stands back from this frame on.
@@ -825,6 +836,10 @@ bool BeeBusIO::sendDataFrame(const BeeBusHeader& tokenHeader) {
     }
     const uint16_t flagsPos = BEEBUS_HDR_FLAGS;
 
+    // As large as the link has shown it carries, and no larger than configured.
+    const uint16_t limit = frameLimit();
+    _buildLimit = limit;
+
     // Each section in turn: the ready operations, in queue order, then the
     // responses. The build stops at the first that will not fit; whatever was
     // left behind stays queued for the next token.
@@ -848,8 +863,18 @@ bool BeeBusIO::sendDataFrame(const BeeBusHeader& tokenHeader) {
         const uint16_t sectionAt = pos;
         if (!appendSection(buffer, pos, found->pduType, found->destNodeID, found->req,
                            found, found->wantsAck && !found->req.isResponse, found->opId)) {
-            full = true;
-            break;
+            // One section larger than the limit would otherwise never go: it
+            // goes alone, in a frame of its own, as large as it needs.
+            const bool alone = sentOps.size() == 0 && _buildLimit < BEEBUS_MAX_TX_BUFFER;
+            _buildLimit = BEEBUS_MAX_TX_BUFFER;
+            if (!alone || !appendSection(buffer, pos, found->pduType, found->destNodeID,
+                                         found->req, found,
+                                         found->wantsAck && !found->req.isResponse,
+                                         found->opId)) {
+                full = true;
+                break;
+            }
+            full = true;   // Nothing else rides with it
         }
         // Numbered as it goes into the frame, in the order it goes: stream
         // numbers and request IDs are only ever spent on what is sent.
@@ -868,8 +893,14 @@ bool BeeBusIO::sendDataFrame(const BeeBusHeader& tokenHeader) {
         const uint16_t sectionAt = pos;
         if (!appendSection(buffer, pos, resp.pduType, resp.destNodeID, resp.response,
                            nullptr, false, 0)) {
+            const bool alone = sentOps.size() + responsesSent == 0 && _buildLimit < BEEBUS_MAX_TX_BUFFER;
+            _buildLimit = BEEBUS_MAX_TX_BUFFER;
+            if (!alone || !appendSection(buffer, pos, resp.pduType, resp.destNodeID,
+                                         resp.response, nullptr, false, 0)) {
+                full = true;
+                break;
+            }
             full = true;
-            break;
         }
         if (resp.pduType == BEEBUS_PDU_TOPIC) {
             _protocol.stampTopicSection(resp.destNodeID, &buffer[sectionAt + 3],
@@ -882,7 +913,7 @@ bool BeeBusIO::sendDataFrame(const BeeBusHeader& tokenHeader) {
     // deadline the way a request or an answer does, and on a frame of this
     // size there is usually most of a kilobyte left over.
     const uint16_t tunnelSections =
-        _protocol.tunnels().appendSections(buffer, pos, (uint16_t)(BEEBUS_MAX_TX_BUFFER - 2), quiet);
+        _protocol.tunnels().appendSections(buffer, pos, (uint16_t)(limit - 2), quiet);
 
     // Nothing fitted after all, so the frame does not carry sections and must
     // not claim to. The bit pulls no byte in, so clearing it in place is safe.
@@ -939,7 +970,7 @@ bool BeeBusIO::appendSection(uint8_t* buffer, uint16_t& pos, uint8_t pduType,
                              uint16_t opId) {
     // Two bytes of section header, one destination byte, and enough PDU to
     // be worth starting; plus the CRC that has to follow.
-    if (pos + 8 > BEEBUS_MAX_TX_BUFFER - 2) {
+    if (pos + 8 > _buildLimit - 2) {
         BEEBUS_DEBUG_IO("FRAME BUILD: Stopping - insufficient space at pos %d", pos);
         return false;
     }
@@ -956,7 +987,7 @@ bool BeeBusIO::appendSection(uint8_t* buffer, uint16_t& pos, uint8_t pduType,
     // Room left for the PDU, keeping two bytes back for the CRC. The PDU
     // builders cannot see the frame they are writing into, so the bound has
     // to come from here.
-    const uint16_t available = (uint16_t)(BEEBUS_MAX_TX_BUFFER - pos - 2);
+    const uint16_t available = (uint16_t)(_buildLimit - pos - 2);
     uint16_t modbusLen = 0;
     if (pduType == BEEBUS_PDU_TOPIC) {
         // Encoded when the operation was queued: bounds check and copy.
@@ -970,7 +1001,7 @@ bool BeeBusIO::appendSection(uint8_t* buffer, uint16_t& pos, uint8_t pduType,
         modbusLen = BeeBusModbusFrame::buildModbusRequest(&buffer[pos], available, op);
     }
 
-    if (modbusLen == 0 || pos + modbusLen >= BEEBUS_MAX_TX_BUFFER - 2) {
+    if (modbusLen == 0 || pos + modbusLen >= _buildLimit - 2) {
         pos = posBeforeSection;
         return false;
     }
@@ -990,7 +1021,7 @@ bool BeeBusIO::appendSection(uint8_t* buffer, uint16_t& pos, uint8_t pduType,
     // and flags the section so the receiver knows those bytes are not PDU
     // content. Nothing is added to operations that did not ask.
     if (wantsAck) {
-        if (pos + BEEBUS_ACK_ID_BYTES >= BEEBUS_MAX_TX_BUFFER - 2) {
+        if (pos + BEEBUS_ACK_ID_BYTES >= _buildLimit - 2) {
             pos = posBeforeSection;
             return false;
         }
@@ -1048,7 +1079,8 @@ bool BeeBusIO::sendFrame(const uint8_t* buffer, uint16_t length) {
     size_t bytesWritten = _transport->write(_txWireBuffer, wireLen);
 
     if (bytesWritten == wireLen) {
-        _lastTxAirMs = (bb_time_t)(((uint64_t)wireLen * lineByteTimeUs() + 999) / 1000);
+        _lastTxWireLen = (uint16_t)wireLen;
+        _lastTxAirMs = (bb_time_t)(((uint64_t)wireLen * carriedByteTimeUs() + 999) / 1000);
         incrementFrameSent();
         BEEBUS_DEBUG_FRAME(BEEBUS_FRAME_TX, buffer, length);
         return true;
@@ -1197,13 +1229,103 @@ bb_time_t BeeBusIO::silenceUs() const {
 }
 
 bb_time_t BeeBusIO::maxFrameAirMs() const {
-    return (bb_time_t)(((uint64_t)BEEBUS_MAX_WIRE_FRAME * lineByteTimeUs() + 999) / 1000);
+    return (bb_time_t)(((uint64_t)BEEBUS_MAX_WIRE_FRAME * carriedByteTimeUs() + 999) / 1000);
+}
+
+bb_time_t BeeBusIO::frameAirMs() const {
+    // How long the frame being handled cost the link: its bytes at what a
+    // byte is measured to cost, or how long it took to arrive if that was
+    // longer. The second is never less than the first on a wire; a frame read
+    // out of a backlog all at once arrives in less, and its bytes still cost
+    // what they cost.
+    const bb_time_t costMs =
+        (bb_time_t)(((uint64_t)_processingWireBytes * carriedByteTimeUs()) / 1000);
+    const bb_time_t measuredMs = _processingSpanUs / 1000;
+    return measuredMs > costMs ? measuredMs : costMs;
+}
+
+bb_time_t BeeBusIO::carriedByteTimeUs() const {
+    return lineByteTimeUs() + (bb_time_t)((_excessNs + 999u) / 1000u);
+}
+
+void BeeBusIO::noteFrameByte(bb_time_t arrivedUs) {
+    if (_primaryRxPos <= 1 && !_escapePending) {
+        // The first byte past the opening flag. A flag can close one frame and
+        // open the next, so the flag's own arrival says when the last one
+        // ended, not when this one began.
+        _frameFirstUs = arrivedUs;
+        _lastByteUs = arrivedUs;
+        _frameLongestGapUs = 0;
+        _frameWireBytes = 1;
+        return;
+    }
+    const bb_time_t gap = bb_elapsed(_lastByteUs, arrivedUs);
+    if (gap > _frameLongestGapUs) _frameLongestGapUs = gap;
+    _lastByteUs = arrivedUs;
+    if (_frameWireBytes < 0xFFFF) _frameWireBytes++;
+}
+
+void BeeBusIO::noteFrameEnd(bb_time_t& spanUs, uint16_t& wireBytes) {
+    spanUs = bb_elapsed(_frameFirstUs, _lastByteUs);
+    wireBytes = (uint16_t)(_frameWireBytes + 2);   // And its two flags
+    _inFrameGapsUs[_inFrameGapNext] = _frameLongestGapUs;
+    _inFrameGapNext = (uint8_t)((_inFrameGapNext + 1) % BEEBUS_BYTE_TIME_WINDOW);
+}
+
+void BeeBusIO::setCarriedByteTimeUs(uint32_t measuredUs) {
+    const bb_time_t line = lineByteTimeUs();
+    _excessNs = measuredUs > line ? (uint32_t)((measuredUs - line) * 1000u) : 0;
+    _byteCostMeasured = true;
+}
+
+uint16_t BeeBusIO::frameLimit() const {
+    const uint16_t ceiling = frameCeiling();
+    return _frameCap < ceiling ? _frameCap : ceiling;
+}
+
+uint16_t BeeBusIO::frameCeiling() const {
+    uint16_t ceiling = bb_setting<uint16_t>(_protocol.config().maxFrameBytes, BEEBUS_MAX_TX_BUFFER);
+    if (ceiling > BEEBUS_MAX_TX_BUFFER) ceiling = BEEBUS_MAX_TX_BUFFER;
+    if (ceiling < BEEBUS_FRAME_START_BYTES) ceiling = BEEBUS_FRAME_START_BYTES;
+    return ceiling;
+}
+
+void BeeBusIO::notePassAfterFrame(uint16_t wireLen, bool firstTime) {
+    if (firstTime) {
+        // Proven for a frame that filled at least half the cap, so the next
+        // may be twice the size. A cap the frames never come near is not
+        // proven by them and is not raised. Nor before a byte's cost is
+        // measured: on a radio whose air is slower than its serial side a
+        // doubled frame is then given a pass allowance priced at the serial
+        // rate, every pass after it times out, and with nothing lost to slow
+        // it down the cap had doubled to where whole rings fell apart.
+        if (!_byteCostMeasured) return;
+        const uint16_t ceiling = frameCeiling();
+        if ((uint32_t)wireLen * 2u >= _frameCap && _frameCap < ceiling) {
+            _frameCap = (uint16_t)((uint32_t)_frameCap * 2u > ceiling ? ceiling : _frameCap * 2u);
+        }
+        return;
+    }
+    // A pass after a frame larger than the start had to be retried: halve, so
+    // the next frames are of a size the link has carried.
+    if (wireLen > BEEBUS_FRAME_START_BYTES && _frameCap > BEEBUS_FRAME_START_BYTES) {
+        _frameCap = (uint16_t)(_frameCap / 2u < BEEBUS_FRAME_START_BYTES ? BEEBUS_FRAME_START_BYTES
+                                                                         : _frameCap / 2u);
+    }
 }
 
 bool BeeBusIO::receivingFrame() const {
     // Bytes past the opening flag, and the last of them recent: a frame that
     // stopped arriving is not going to finish and is no reason to wait.
-    return _inFrame && _primaryRxPos > 1 && silenceUs() < effectiveGapUs();
+    // Recent is the line's gap, or on a link that hands frames out a packet at
+    // a time, the air time of a packet: the silence between two bursts of one
+    // frame is not the frame having stopped.
+    if (!_inFrame || _primaryRxPos <= 1) return false;
+    bb_time_t quiet = effectiveGapUs();
+    for (uint8_t i = 0; i < BEEBUS_BYTE_TIME_WINDOW; i++) {
+        if (_inFrameGapsUs[i] > quiet) quiet = _inFrameGapsUs[i];
+    }
+    return silenceUs() < quiet;
 }
 
 // --- Transmission utilities ---

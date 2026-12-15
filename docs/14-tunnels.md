@@ -266,16 +266,17 @@ inside half the 16-bit sequence space. See
 ## Bulk mode
 
 A gateway moving a program to a controller wants the ring to itself for the few
-seconds it takes. `setBulk(peer, ms)` asks for that: every frame it sends
-carries `BULK` and the peer's ID, and every other member stands back (sends only
+seconds it takes. `setBulk(peer)` asks for that: every frame it sends carries
+`BULK` and the peer's ID, and every other member stands back (sends only
 answers, acknowledgements and urgent topics, starts no new operations, solicits
-nobody) until it has not heard it for two rotations. Renew it while the
-transfer runs; it is capped at 30 s, and a gateway that dies holds the ring for
-two rotations and no longer. See
+nobody) until it has not heard it for two rotations. It holds for 16 of the
+holder's own turns unless asked for more (at most 64); renew it while the
+transfer runs. A gateway that dies holds the ring for two rotations and no
+longer. See
 [03 - How the ring works](03-how-the-ring-works.md#bulk-mode).
 
 ```cpp
-gateway.setBulk(PLC_NODE, 10000);   // before a download; renew every few seconds
+gateway.setBulk(PLC_NODE);   // before a download; renew while it runs
 ...
 gateway.clearBulk();                // when it is done
 ```

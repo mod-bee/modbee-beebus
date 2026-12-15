@@ -489,28 +489,36 @@ void BeeBusProtocol::loop() {
             // also covers the lowest member having gone.
             const bb_time_t reclaimDue = getReclaimTimeout();
 
+            // A token is lost when our ring goes quiet with it, not merely
+            // when this node has waited a while for a turn. A member retrying
+            // a pass transmits the whole time it does so, and regenerating
+            // underneath it puts two tokens on the bus.
+            //
+            // Only our ring's token traffic counts. A node that has dropped
+            // out runs a ring of one, handing itself the token for as long as
+            // it likes: counted as traffic, it would keep the member whose job
+            // it is from ever reclaiming, and the ring would stand with no
+            // token until the rejoin timeout. A foreign ring's traffic is
+            // settled by the merge rule once ours runs.
+            //
+            // Counted from the last such frame, or from this node's own pass if
+            // that came later, and tested on every poll. Testing it only when a
+            // wait for a turn ran out, and starting that wait again when the
+            // bus was not yet quiet, let a lost token stand for nearly twice
+            // the window.
+            const bb_time_t quietFrom =
+                (_lastRingActivity != 0 && bb_elapsed(_lastRingActivity, now) < bb_elapsed(_memberSince, now))
+                    ? _lastRingActivity
+                    : _memberSince;
+            if (isLowestMemberID() && bb_elapsed(quietFrom, now) > reclaimDue) {
+                BEEBUS_DEBUG_PROTOCOL("TOKEN: ring quiet for %lu ms, regenerating it",
+                    (unsigned long)bb_elapsed(quietFrom, now));
+                discardTimingSample();
+                transitionToState(BeeBusState::HoldingToken);
+                break;
+            }
+
             if (bb_elapsed(_stateEntryTime, now) > reclaimDue) {
-                // A token is lost when our ring goes quiet with it, not merely
-                // when this node has waited a while for a turn. A member
-                // retrying a pass transmits the whole time it does so, and
-                // regenerating underneath it puts two tokens on the bus.
-                //
-                // Only our ring's token traffic counts. A node that
-                // has dropped out runs a ring of one, handing itself the token
-                // for as long as it likes: counted as traffic, it would keep
-                // the member whose job it is from ever reclaiming, and the ring
-                // would stand with no token until the rejoin timeout. A foreign
-                // ring's traffic is settled by the merge rule once ours runs.
-                const bool busQuiet =
-                    _lastRingActivity == 0 ||
-                    bb_elapsed(_lastRingActivity, now) > getReclaimTimeout();
-
-                if (isLowestMemberID() && busQuiet) {
-                    discardTimingSample();
-                    transitionToState(BeeBusState::HoldingToken);
-                    break;
-                }
-
                 // Not our turn to reclaim. A token that is merely late is
                 // normal while the ring heals, so only give up after several
                 // rotations with none at all; a bus we cannot hear is handled
@@ -544,12 +552,28 @@ void BeeBusProtocol::loop() {
             // The token goes to the next member by ID, except that a successor
             // whose link costs many times the rest of the ring is given it less
             // often, so one radio hop does not pace a whole wired segment.
+            //
+            // Decided once a turn. This state is passed through many times
+            // before the line is free to send, and a retry comes back to it
+            // too; counted on each pass, the one turn in N meant for the slow
+            // successor was spent and skipped again before it could be sent,
+            // and that member was never visited at all. A retry goes where its
+            // turn's pass went.
             uint8_t nextNodeID = successor();
             const uint8_t visitInterval = successorVisitInterval();
-            if (visitInterval > 1) {
+            if (_turnSuccessor != 0 && isMember(_turnSuccessor)) {
+                nextNodeID = _turnSuccessor;
+            } else if (!_freshTurn && _pendingSuccessor != 0 && _pendingSuccessor != _nodeID &&
+                       isMember(_pendingSuccessor)) {
+                nextNodeID = _pendingSuccessor;
+            } else if (visitInterval > 1) {
                 if (_rotationsSinceSuccessorVisit + 1 < visitInterval) {
                     const uint8_t skipTo = memberAfter(nextNodeID);
                     if (skipTo != _nodeID && skipTo != nextNodeID) {
+                        BEEBUS_DEBUG_PROTOCOL("TOKEN: Node %d's hop costs %u ms against %u ms a rotation, "
+                            "visited one turn in %d: passing to Node %d",
+                            nextNodeID, (unsigned)getHopTime(nextNodeID),
+                            (unsigned)_rotationTiming.smoothed(), visitInterval, skipTo);
                         _rotationsSinceSuccessorVisit++;
                         nextNodeID = skipTo;
 
@@ -567,6 +591,7 @@ void BeeBusProtocol::loop() {
             } else {
                 _rotationsSinceSuccessorVisit = 0;
             }
+            _turnSuccessor = nextNodeID;
 
             // A fresh turn moves the turn bit on; a retransmission carries the
             // same one. Committed after the send, not before: entering this
@@ -613,6 +638,7 @@ void BeeBusProtocol::loop() {
             // something to say.
             if (nextNodeID == _nodeID && !soliciting && !haveWork) {
                 _solicitDecision = 0;
+                _turnSuccessor = 0;
                 _loneToken = true;
                 transitionToState(BeeBusState::Member);
                 break;
@@ -626,6 +652,7 @@ void BeeBusProtocol::loop() {
 
             // On the wire, so the next turn decides afresh.
             _solicitDecision = 0;
+            _turnSuccessor = 0;
 
             _turnParity = turnParity;
             _freshTurn = false;
@@ -658,6 +685,13 @@ void BeeBusProtocol::loop() {
             // since there is no telling which copy an answer belongs to.
             _hopSampleValid = (_tokenRetryCount == 0);
 
+            // The frame a fresh pass followed is the one the frame cap learns
+            // from, however many retries come after it.
+            if (freshTurn) {
+                _passFrameLen = _io->lastTxWireLen();
+                _passRetried = false;
+            }
+
             if (nextNodeID == _nodeID) {
                 // A ring of one hands the token to itself, so nothing will ever
                 // confirm the pass.
@@ -688,6 +722,15 @@ void BeeBusProtocol::loop() {
                 // owns a gap worth soliciting is never timed.
                 bb_time_t dwell = bb_elapsed(_stateEntryTime, now);
 
+                // Whole, it is a point on the line of what bytes cost: ours out
+                // and the successor's back. Only a first-time pass taken by the
+                // successor itself, with a turn it had not taken before.
+                if (_hopSampleValid && _confirmedBy == _pendingSuccessor && _confirmFresh &&
+                    !_passCarriedSolicit && dwell <= BEEBUS_TIMING_CEILING_MS) {
+                    _ownRateFit.add((uint32_t)_io->lastTxWireLen() + _confirmWireBytes, (uint32_t)dwell * 1000u);
+                    updateCarriedByteTime();
+                }
+
                 // Less our own frame's time on the line, which the timer
                 // started under and which says nothing about the successor:
                 // it ranges from one control frame to a full data frame, and
@@ -710,8 +753,18 @@ void BeeBusProtocol::loop() {
                 // whatever that other node was doing.
                 const bool measured = _hopSampleValid &&
                                       _confirmedBy == _pendingSuccessor;
+
                 if (measured) {
                     _hopTiming.addSample(_pendingSuccessor, dwell);
+                }
+
+                // Answered first time by the successor itself: the frame
+                // before it was one the link carries, and the cap may grow
+                // from it. Answered by anyone else, the token may have reached
+                // us by another road (a second one, met while a ring forms),
+                // and that says nothing of whether our frame got through.
+                if (!_passRetried && _confirmedBy == _pendingSuccessor && _confirmFresh) {
+                    _io->notePassAfterFrame(_passFrameLen, true);
                 }
 
                 // The pass landed, so whatever made us go round this peer is
@@ -788,6 +841,13 @@ void BeeBusProtocol::loop() {
             _passCarriedSolicit = false;
             _observedSampleValid = false;
             _tokenRetryCount++;
+
+            // The frame this pass followed was more than the link carried in
+            // the time allowed: the frame cap comes down, once a pass.
+            if (!_passRetried) {
+                _passRetried = true;
+                _io->notePassAfterFrame(_passFrameLen, false);
+            }
 
             // Whatever happens from here, this rotation is a recovery and not
             // a measurement.
@@ -940,6 +1000,10 @@ void BeeBusProtocol::transitionToState(BeeBusState newState) {
         case BeeBusState::Member:
             // In the ring, so the round it answered to get here is spent.
             _answeredRound = 0;
+
+            // And the bus is counted quiet from here at the earliest: the pass
+            // this node has just made is ring traffic it does not hear itself.
+            _memberSince = _stateEntryTime;
             break;
 
         case BeeBusState::HoldingToken:
@@ -1050,19 +1114,20 @@ void BeeBusProtocol::noteFreshTurn() {
     // A node standing back for somebody else's transfer is holding its data,
     // not losing it, so its count stands still.
     _tunnels.tick(bulkQuiet());
+
+    // A bulk hold runs down a turn at a time, so it lasts the same number of
+    // this node's frames on any medium.
+    if (_ownBulkTurns != 0 && --_ownBulkTurns == 0) _ownBulkPeer = 0;
 }
 
-bool BeeBusProtocol::setBulk(uint8_t peerNode, uint32_t durationMs) {
-    if (durationMs == 0) {
-        clearBulk();
-        return true;
-    }
+bool BeeBusProtocol::setBulk(uint8_t peerNode, uint8_t turns) {
     if (peerNode < BEEBUS_NODE_ID_MIN || peerNode > BEEBUS_NODE_ID_MAX || peerNode == _nodeID) {
         return false;
     }
-    if (durationMs > BEEBUS_BULK_MAX_MS) durationMs = BEEBUS_BULK_MAX_MS;
+    if (turns == BEEBUS_AUTO) turns = BEEBUS_ROTATIONS_BULK_HOLD;
+    if (turns > BEEBUS_ROTATIONS_BULK_HOLD_MAX) turns = BEEBUS_ROTATIONS_BULK_HOLD_MAX;
     _ownBulkPeer = peerNode;
-    _ownBulkUntil = bb_millis() + durationMs;
+    _ownBulkTurns = turns;
     return true;
 }
 
@@ -1071,7 +1136,7 @@ void BeeBusProtocol::clearBulk() {
 }
 
 bool BeeBusProtocol::ownBulkActive() const {
-    return _ownBulkPeer != 0 && bb_isFuture(bb_millis(), _ownBulkUntil);
+    return _ownBulkPeer != 0 && _ownBulkTurns != 0;
 }
 
 bb_time_t BeeBusProtocol::bulkLapse() const {

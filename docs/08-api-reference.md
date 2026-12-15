@@ -1049,7 +1049,7 @@ handle; an old handle is then simply not found.
 ## Bulk mode
 
 ```cpp
-bool    setBulk(uint8_t peerNode, uint32_t durationMs);
+bool    setBulk(uint8_t peerNode, uint8_t turns = BEEBUS_AUTO);
 void    clearBulk();
 bool    bulkActive() const;
 uint8_t bulkHolder() const;
@@ -1059,8 +1059,11 @@ uint8_t bulkPeer() const;
 `setBulk` on the node running a transfer: every frame it sends carries `BULK`
 and `peerNode`, and every other member stands back (answers and urgent topics
 only, no new operations, no solicitation) until it has not heard it for two
-rotations. `durationMs` is capped at `BEEBUS_BULK_MAX_MS` (30 s); renew it while
-the transfer runs. 0, or `clearBulk()`, ends it at once. False for a peer that
+rotations. It holds for `turns` of this node's own turns: `BEEBUS_AUTO` for
+`BEEBUS_ROTATIONS_BULK_HOLD` (16), at most `BEEBUS_ROTATIONS_BULK_HOLD_MAX` (64).
+Turns rather than milliseconds, so the hold lasts as many frames on a slow radio
+as on a fast wire. Renew it while the transfer runs; `clearBulk()` ends it at
+once. False for a peer that
 cannot be one (0, 255, this node) or before `begin()`.
 
 `bulkActive()` is true on any node while a transfer has the ring, its own or
@@ -1117,6 +1120,9 @@ during commissioning; a good place for a log line in production.
 bb_time_t getRotationTime();              // ms, 0 until measured
 bb_time_t getHopTime(uint8_t nodeID);     // ms, 0 until measured
 bb_time_t getHopTimeout(uint8_t nodeID);  // ms, 0 until measured
+bb_time_t getTokenReclaimTimeout();       // ms
+bb_time_t getCarriedByteTimeUs();         // µs
+uint16_t  getFrameLimit();                // bytes
 bb_time_t getSolicitWindow();             // ms
 bb_time_t getSolicitWindowLimit();        // ms
 uint16_t  getByteTime();                  // µs, 0 until measured
@@ -1135,6 +1141,17 @@ respond". `getHopTime()` is where a slow link on an otherwise fast ring shows up
 lost — the mean plus four times the spread measured on it. `getHopTime()` says
 how *quick* a peer is, this says how *steady*, and the two together separate a
 link that is merely slow from one that is going bad.
+
+`getTokenReclaimTimeout()` is how long the ring may stand silent before a lost
+token is made again: what a token lost with its holder costs on this network.
+
+`getCarriedByteTimeUs()` is what one byte really costs the link before anyone
+can answer it. On a wire it is the line's byte time; behind a radio modem whose
+air is slower than its serial side it is more, learnt from how hop times grow
+with frame length. `getFrameLimit()` is the largest frame this node builds now:
+it starts at `BEEBUS_FRAME_START_BYTES` (128) and doubles as passes after full
+frames are taken first time, once the byte cost has been measured, up to
+`BeeBusConfig::maxFrameBytes`; a retried pass halves it.
 
 Every node times every hop it hears, not only its own, so these figures agree
 across the ring rather than describing one node's corner of it. Walking
@@ -1335,7 +1352,8 @@ bb_time_t bb_decodeInterval(uint16_t coded);
 | `BEEBUS_MAX_PENDING_RESPONSES` | 50, likewise (`maxPendingResponses`) |
 | `BEEBUS_MAX_RX_BUFFER` / `TX` | 1024, overridable at build time for the whole segment |
 | `BEEBUS_TUNNEL_SEGMENT_MAX` | 502, the most data one tunnel section carries |
-| `BEEBUS_BULK_MAX_MS` | 30000, the longest one `setBulk()` holds the ring |
+| `BEEBUS_ROTATIONS_BULK_HOLD` / `_MAX` | 16 / 64, the own turns one `setBulk()` holds the ring for by default and at most |
+| `BEEBUS_FRAME_START_BYTES` | 128, the largest frame before the link has shown it carries more |
 | `BEEBUS_SILENCE_NEVER` | `0xFFFFFFFF` |
 | `BEEBUS_AUTO` | 0, meaning "measure this" |
 </content>

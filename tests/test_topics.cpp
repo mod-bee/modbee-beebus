@@ -160,7 +160,9 @@ void subscriberRestarts(const Restart& how) {
     int handle = -1;
     uint8_t chunk[256] = {};
     uint64_t tick = net.nowMs();
+    bool holding = false;   // As a gateway does: the hold renewed while the transfer runs
     net.onStep = [&]() {
+        if (holding) gw.setBulk(3);
         if (net.nowMs() - tick >= 10) {   // A PLC cycle
             tick = net.nowMs();
             counter++;
@@ -178,7 +180,8 @@ void subscriberRestarts(const Restart& how) {
         REQUIRE(handle >= 0);
         REQUIRE(net.runUntil([&]() { return gw.tunnelState(handle) == BeeBusTunnelState::Open; },
                              3000));
-        REQUIRE(gw.setBulk(3, 10000));
+        REQUIRE(gw.setBulk(3));
+        holding = true;
         net.runMs(500);
     }
 
@@ -187,6 +190,7 @@ void subscriberRestarts(const Restart& how) {
         // As a gateway does: the transfer is over when its tunnel is.
         CHECK(net.runUntil([&]() { return gw.tunnelState(handle) == BeeBusTunnelState::Failed; },
                            5000));
+        holding = false;
         gw.clearBulk();
         gw.tunnelRelease(handle);
         handle = -1;
@@ -293,8 +297,11 @@ BB_TEST(topic_flows_after_bulk) {
             REQUIRE(handle >= 0);
             REQUIRE(net.runUntil(
                 [&]() { return gw.tunnelState(handle) == BeeBusTunnelState::Open; }, 3000));
-            REQUIRE(gw.setBulk(bulkPeer, 10000));
-            net.runMs(2000);
+            REQUIRE(gw.setBulk(bulkPeer));
+            for (const uint64_t until = net.nowMs() + 2000; net.nowMs() < until;) {
+                net.step();
+                gw.setBulk(bulkPeer);   // Renewed while the transfer runs
+            }
             gw.clearBulk();
             gw.tunnelClose(handle);
             handle = -1;

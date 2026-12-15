@@ -1,5 +1,49 @@
 # Changelog
 
+## 0.2.1
+
+Slow and high-latency links: radio modems, meshes, 1200 baud. On the wire as
+0.2.0, so the two mix on a segment; `setBulk()` changes in the API.
+
+### Changed
+
+- **`setBulk(peer, turns)`** holds the ring for this node's own turns, not for
+  milliseconds: `BEEBUS_AUTO` for 16 (`BEEBUS_ROTATIONS_BULK_HOLD`), at most 64.
+  The hold lasts as many frames on a slow radio as on a fast wire.
+  `BEEBUS_BULK_MAX_MS` is gone.
+- **Frames start small and grow** (`BEEBUS_FRAME_START_BYTES`, 128): the limit
+  doubles each time a pass after a full frame is taken first time by the
+  successor, once what a byte costs has been measured, and halves when one is
+  retried. `BeeBusConfig::maxFrameBytes` is the ceiling, for a modem that drops
+  the end of a frame longer than its buffer.
+- **What a byte costs is measured** from how hop times grow with frame length
+  (`BeeBusRateFit`), from hops between other nodes or, in a ring of two, from
+  this node's own passes. A modem whose air is slower than its serial side no
+  longer has every allowance priced at the serial rate.
+- **A lost token is made again sooner**: once the ring has been quiet for one
+  wait for a pass plus `rotationsReclaim`, not the whole retry budget, and
+  tested on every poll. It used to be possible for it to take nearly twice
+  that, and on a slow radio to come after members had been dropped.
+
+### Added
+
+- `getTokenReclaimTimeout()`, `getCarriedByteTimeUs()`, `getFrameLimit()`.
+- Tests: a tunnel over a radio (9600 serial, 1200 air, 300 ms, jitter, 5% loss),
+  at 1200 on both sides, over a five-node mesh with a second between modems,
+  and with nothing lost; a token lost with its holder, on a wire and on a radio.
+
+### Fixed
+
+- A node stood down from holding the token when it heard a `REPEAT` of an
+  earlier pass, and a late `REPEAT` confirmed a pass of its own that nobody had
+  taken. Either left the ring with no token.
+- Two tokens were never detected, since 0.1.0: the turn was recorded as heard
+  before the test for a fresh one.
+- A frame that arrived late, from before this node's pass, confirmed that pass.
+- Genuine turns were taken for copies when the rotation estimate was stale.
+- A node a slow hop skips (token share) was never visited: the count advanced
+  on every poll instead of every turn.
+
 ## 0.2.0
 
 **Breaking: not compatible with 0.1.x on the wire.** Every node on a segment

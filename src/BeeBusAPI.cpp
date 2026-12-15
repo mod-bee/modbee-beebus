@@ -1034,6 +1034,21 @@ bb_time_t BeeBusAPI::getRotationTime() {
     return _protocol ? _protocol->getRotationTime() : 0;
 }
 
+bb_time_t BeeBusAPI::getTokenReclaimTimeout() {
+    BEEBUS_GUARD();
+    return _protocol ? _protocol->getReclaimTimeout() : 0;
+}
+
+bb_time_t BeeBusAPI::getCarriedByteTimeUs() {
+    BEEBUS_GUARD();
+    return _protocol && _protocol->getIO() ? _protocol->getIO()->carriedByteTimeUs() : 0;
+}
+
+uint16_t BeeBusAPI::getFrameLimit() {
+    BEEBUS_GUARD();
+    return _protocol && _protocol->getIO() ? _protocol->getIO()->frameLimit() : 0;
+}
+
 bb_time_t BeeBusAPI::getHopTime(uint8_t nodeID) {
     BEEBUS_GUARD();
     return _protocol ? _protocol->getHopTime(nodeID) : 0;

@@ -937,12 +937,15 @@ public:
     // and invites no new members. The two ends of the transfer carry on as
     // normal. What the others hold back waits in their queues, not ageing.
     //
-    // `durationMs` is capped at BEEBUS_BULK_MAX_MS (30 s); renew it while the
-    // transfer runs. 0, or clearBulk(), ends it at once. The other members let
+    // It holds for `turns` of this node's own turns: BEEBUS_AUTO for
+    // BEEBUS_ROTATIONS_BULK_HOLD, at most BEEBUS_ROTATIONS_BULK_HOLD_MAX.
+    // Counted in turns, not milliseconds, so it lasts as many frames on a slow
+    // radio as on a fast wire. Call it again to renew while the transfer runs;
+    // clearBulk() ends it at once. The other members let
     // it go two rotations after they last heard it, so a gateway that dies
     // mid-transfer holds the ring for two rotations and no longer. False for a
     // peer that cannot be one (0, 255, this node) or before begin().
-    bool setBulk(uint8_t peerNode, uint32_t durationMs);
+    bool setBulk(uint8_t peerNode, uint8_t turns = BEEBUS_AUTO);
     void clearBulk();
 
     // Whether a bulk transfer has the ring, this node's or one heard, and
@@ -984,6 +987,20 @@ public:
     // link on an otherwise fast ring shows up.
     bb_time_t getRotationTime();
     bb_time_t getHopTime(uint8_t nodeID);
+
+    // How long the ring may stand silent before a lost token is made again:
+    // the longest wait for a pass to be taken, and a margin, both counted in
+    // rotations as measured. What a token lost with its holder costs.
+    bb_time_t getTokenReclaimTimeout();
+
+    // What one byte of this node's really costs the link before anyone can
+    // answer it, in microseconds: the line's byte time, plus what a radio
+    // modem whose air is slower than its serial side adds, learnt from the
+    // passes after this node's frames. Equal to the line's on a wire. And the
+    // largest frame this node builds now: it starts small and grows as the
+    // link shows it carries more, up to BeeBusConfig::maxFrameBytes.
+    bb_time_t getCarriedByteTimeUs();
+    uint16_t getFrameLimit();
 
     // What the same hop is allowed before the token is presumed lost: the mean
     // plus four times the spread this node has measured on it. getHopTime says

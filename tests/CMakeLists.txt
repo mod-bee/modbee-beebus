@@ -8,6 +8,7 @@ add_executable(beebus_tests
     test_tunnel.cpp
     test_topics.cpp
     test_bulk.cpp
+    test_ring.cpp
 )
 target_link_libraries(beebus_tests PRIVATE beebus)
 target_include_directories(beebus_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
@@ -39,6 +40,12 @@ set(BEEBUS_TEST_NAMES
     bulk_others_stand_back
     bulk_lapses_and_is_capped
     tunnel_throughput
+    tunnel_over_radio
+    tunnel_over_radio_1200
+    tunnel_over_mesh
+    tunnel_over_radio_clean
+    lost_token_regenerated
+    lost_token_regenerated_over_radio
 )
 foreach(name IN LISTS BEEBUS_TEST_NAMES)
     add_test(NAME ${name} COMMAND beebus_tests ${name})

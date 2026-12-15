@@ -90,9 +90,9 @@ uint32_t BeeBusAPI::tunnelRetransmissions() const {
 
 // --- Bulk mode ---
 
-bool BeeBusAPI::setBulk(uint8_t peerNode, uint32_t durationMs) {
+bool BeeBusAPI::setBulk(uint8_t peerNode, uint8_t turns) {
     BEEBUS_GUARD();
-    return _protocol != nullptr && _protocol->setBulk(peerNode, durationMs);
+    return _protocol != nullptr && _protocol->setBulk(peerNode, turns);
 }
 
 void BeeBusAPI::clearBulk() {

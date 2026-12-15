@@ -241,9 +241,20 @@ behind a radio has a hop time ten or a hundred times its neighbours', BeeBus
 measures it, gives that link the timeouts it deserves, and gives that node the
 token less often so it does not pace the whole segment.
 
+A transparent modem whose air is slower than its serial side (9600 to the
+module, 1200 on the air, say) holds bytes back by a cost nothing on the serial
+line shows. BeeBus learns that cost from how hop times grow with frame length
+(`getCarriedByteTimeUs()`), prices every allowance with it, and starts with
+small frames that grow only as fast as the link proves it carries them
+(`getFrameLimit()`). The library's tests run a tunnel over such a link, with
+300 ms between modems, jitter and 5% loss, and over a slower mesh of five.
+
 What you should do differently on radio:
 
 - **Loose deadbands and long intervals.** Every byte is expensive.
+- **`maxFrameBytes` under the modem's buffer**, if it buffers less than a
+  frame (1024 bytes). A modem that drops the end of a long frame cannot be
+  measured. See [10 - Configuration](10-configuration.md#maxframebytes).
 - **Fetch topic lists without names**, or not at all. Bind by ID and skip the
   commissioning traffic.
 - **Keep topic IDs under 128** so they encode in one byte.

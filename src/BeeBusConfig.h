@@ -167,6 +167,16 @@ struct BeeBusConfig {
     uint8_t  rotationsTunnelResend = BEEBUS_AUTO;
     uint8_t  tunnelRetries         = BEEBUS_AUTO;
 
+    // The largest frame this node builds, in bytes before escaping,
+    // BEEBUS_FRAME_START_BYTES..BEEBUS_MAX_TX_BUFFER (AUTO: the build's
+    // BEEBUS_MAX_TX_BUFFER, 1024). Below that, frames grow and shrink by
+    // themselves with what the link is seen to carry; this is the ceiling.
+    // Set it under a radio modem's buffer: a transparent modem that buffers
+    // 512 bytes loses the end of a longer frame, which nothing on the bus can
+    // measure. A single section larger than this still goes, alone in its
+    // frame.
+    uint16_t maxFrameBytes = BEEBUS_AUTO;
+
     // How many operations and how many responses this node can have queued,
     // 1..255. The queues take this much storage once, at begin(): a slot holds
     // its payload in place (BEEBUS_MAX_PDU_BYTES), so each costs about 300

@@ -98,6 +98,33 @@ public:
     // The longest any frame can occupy the line, in milliseconds rounded up.
     bb_time_t maxFrameAirMs() const;
 
+    // --- What the link really carries ---
+    //
+    // What one byte costs the link before anyone can answer it, in
+    // microseconds: the line's byte time, or more where the link carries bytes
+    // slower than its serial side, as a transparent radio modem whose air is
+    // slower does. Measured by the protocol from the hops it hears (see
+    // BeeBusRateFit) and handed in here; never below the line's.
+    bb_time_t carriedByteTimeUs() const;
+    void setCarriedByteTimeUs(uint32_t measuredUs);   // Once it has been measured
+
+    // The extra cost per byte measured, in nanoseconds; zero on a wire.
+    uint32_t carriedExcessNs() const { return _excessNs; }
+
+    // Bytes on the wire of the last frame this node sent.
+    uint16_t lastTxWireLen() const { return _lastTxWireLen; }
+
+    // The largest frame the next build may make, and the slow start behind
+    // it: a pass answered first time after a frame of `wireLen` bytes lets the
+    // cap grow; one that needed a retry makes it shrink. It grows only once
+    // what a byte costs has been measured, since every allowance for a larger
+    // frame is priced with that cost and until then would be priced at the
+    // line's.
+    uint16_t frameLimit() const;
+    uint16_t frameCap() const { return _frameCap; }
+    uint16_t frameCeiling() const;
+    void notePassAfterFrame(uint16_t wireLen, bool firstTime);
+
     // A frame is arriving right now: an opening flag has been seen, bytes have
     // followed it and they are still coming. What it is is not known until its
     // closing flag, so a timer that something on the wire may satisfy waits
@@ -134,6 +161,35 @@ private:
     uint16_t _lastTxLen;
     bb_time_t _lastTxAt;
     bb_time_t _lastTxAirMs = 0;
+    uint16_t _lastTxWireLen = 0;
+
+    // The frame arriving: when its first byte came, its latest, the longest
+    // silence inside it, and its bytes on the wire.
+    bb_time_t _frameFirstUs = 0;
+    bb_time_t _lastByteUs = 0;
+    bb_time_t _frameLongestGapUs = 0;
+    uint16_t _frameWireBytes = 0;
+    void noteFrameByte(bb_time_t arrivedUs);
+    void noteFrameEnd(bb_time_t& spanUs, uint16_t& wireBytes);
+
+    // The longest silence inside each of the last few frames. A link that hands
+    // frames out a packet at a time leaves the air time of a packet between two
+    // bursts of one frame; a frame is still arriving for as long as that.
+    bb_time_t _inFrameGapsUs[BEEBUS_BYTE_TIME_WINDOW] = {};
+    uint8_t _inFrameGapNext = 0;
+
+    // What a byte costs the link beyond the line, from the protocol's fit of
+    // the hops it hears (setCarriedByteTimeUs).
+    uint32_t _excessNs = 0;
+    bool _byteCostMeasured = false;
+    bb_time_t _processingSpanUs = 0;
+    uint16_t _processingWireBytes = 0;
+    bb_time_t frameAirMs() const;
+    uint16_t _frameCap = BEEBUS_FRAME_START_BYTES;
+
+    // What the frame being built may reach. Set at the start of a build; a
+    // first section too large for it is let through alone, up to the buffer.
+    uint16_t _buildLimit = BEEBUS_MAX_TX_BUFFER;
 
     // Set when a frame has been received and acted on, cleared by whoever acts
     // on the gap it left behind.
@@ -206,6 +262,8 @@ private:
     struct CompleteFrame {
         uint8_t data[BEEBUS_MAX_RX_BUFFER];
         uint16_t length;
+        bb_time_t spanUs;     // First byte to last, as it arrived
+        uint16_t wireBytes;   // As it arrived, escapes and all
     };
 
     // The topic PDU being handled, decoded here rather than on the stack.

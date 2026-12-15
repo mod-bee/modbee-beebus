@@ -106,7 +106,8 @@ BB_TEST(frame_full_size_received) {
 }
 
 // Three string writes queued together leave in one frame of more than 512
-// bytes, the old limit, and all three arrive.
+// bytes, the old limit, once the link has shown it carries them, and all three
+// arrive.
 BB_TEST(frame_over_old_limit_round_trips) {
     SimNetwork net(115200);
     BeeBusAPI& a = net.add(1);
@@ -127,21 +128,34 @@ BB_TEST(frame_over_old_limit_round_trips) {
         }
     };
 
-    std::string sent[3];
-    for (int i = 0; i < 3; i++) {
-        sent[i] = std::string(240, (char)('a' + i));
-        sent[i][0] = (char)('0' + i);
-        CHECK(bb_accepted(a.writeString(2, (uint16_t)(100 + i * 200), sent[i].c_str(),
-                                        BeeBusDelivery::Confirmed)));
-    }
-
-    const bool arrived = net.runUntil([&]() {
+    // Rounds until the limit has grown past what three of them take: frames
+    // start small (BEEBUS_FRAME_START_BYTES) and grow once what a byte costs
+    // has been measured and the link has carried the size before. Then one
+    // more, which has the full size to fill.
+    auto round = [&](int n) {
+        largest = 0;
+        largestSections = 0;
+        std::string sent[3];
         for (int i = 0; i < 3; i++) {
-            if (sent[i] != texts[i]) return false;
+            sent[i] = std::string(240, (char)('a' + (i + n * 3) % 26));
+            sent[i][0] = (char)('0' + i);
+            CHECK(bb_accepted(a.writeString(2, (uint16_t)(100 + i * 200), sent[i].c_str(),
+                                            BeeBusDelivery::Confirmed)));
         }
-        return true;
-    }, 5000);
-    CHECK(arrived);
+        const bool arrived = net.runUntil([&]() {
+            for (int i = 0; i < 3; i++) {
+                if (sent[i] != texts[i]) return false;
+            }
+            return true;
+        }, 5000);
+        CHECK(arrived);
+        net.runMs(200);
+    };
+    int rounds = 0;
+    while (a.getFrameLimit() < 1024 && rounds < 8) round(rounds++);
+    NOTE("%d rounds to grow the limit to %u", rounds, (unsigned)a.getFrameLimit());
+    CHECK(a.getFrameLimit() >= 1024);
+    round(rounds);
     CHECK(largest > 512);
     CHECK(largestSections >= 3);
     NOTE("largest frame from the writer: %zu bytes, %zu sections", largest, largestSections);

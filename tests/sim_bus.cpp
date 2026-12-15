@@ -74,6 +74,7 @@ size_t SimMedium::transmit(SimTransport* from, const uint8_t* data, size_t lengt
     if (from->txBusyUntilNs > start) start = from->txBusyUntilNs;
     const uint64_t end = start + byteNs * length;
     from->txBusyUntilNs = end;
+    if (_radio.airBitsPerSecond) return transmitRadio(from, data, length, start);
 
     // Another sender still on the line: on a shared pair neither frame
     // survives where the two overlap. Nodes listen before they talk, so this
@@ -112,6 +113,43 @@ size_t SimMedium::transmit(SimTransport* from, const uint8_t* data, size_t lengt
             tap->deliver(start + byteNs * (i + 1), byte);
         }
         if (garbleTo > garbleFrom) tap->garble(garbleFrom, garbleTo + byteNs, _rng);
+    }
+    return length;
+}
+
+size_t SimMedium::transmitRadio(SimTransport* from, const uint8_t* data, size_t length, uint64_t start) {
+    const uint64_t byteNs = _bps ? (10ull * 1000000000ull) / _bps : 0;
+    const uint64_t airByteNs = (10ull * 1000000000ull) / _radio.airBitsPerSecond;
+    const size_t packet = _radio.packetBytes ? _radio.packetBytes : 255;
+    bytesCarried += length;
+    framesCarried++;
+    if (onTransmit) onTransmit(from, data, length);
+    for (size_t off = 0; off < length; off += packet) {
+        const size_t n = length - off < packet ? length - off : packet;
+        // In the modem once its last byte has come over the serial line; on
+        // the air once the channel is free and the back-off has passed.
+        const uint64_t ready = start + byteNs * (off + n);
+        uint64_t air = ready > _airFreeNs ? ready : _airFreeNs;
+        if (air - ready > radioQueueMaxNs) radioQueueMaxNs = air - ready;
+        air += (uint64_t)_rng.below(_radio.backoffUs + 1) * 1000ull;
+        const uint64_t airEnd = air + (uint64_t)_radio.overheadUs * 1000ull + airByteNs * n;
+        _airFreeNs = airEnd;
+        busyNs += airEnd - air;
+        for (SimTransport* tap : _taps) {
+            if (tap == from) continue;
+            if (_loss > 0.0 && _rng.unit() < _loss) {   // the packet is lost at this receiver
+                framesDamaged++;
+                continue;
+            }
+            uint64_t at = airEnd + (uint64_t)_radio.delayUs * 1000ull;
+            if (_radio.jitterUs) at = at - (uint64_t)_radio.jitterUs * 500ull + (uint64_t)_rng.below(_radio.jitterUs + 1) * 1000ull;
+            uint64_t& last = tap->lastFromNs[from];
+            if (at < last) at = last;
+            last = at;
+            uint64_t t = at > tap->rxSerialBusyNs ? at : tap->rxSerialBusyNs;
+            for (size_t i = 0; i < n; i++) tap->deliver(t + byteNs * (i + 1), data[off + i]);
+            tap->rxSerialBusyNs = t + byteNs * n;
+        }
     }
     return length;
 }

@@ -14,6 +14,15 @@
 // node arrives there with a byte damaged, so its CRC fails, the way line noise
 // loses a frame. The other nodes still hear it whole.
 //
+// With setRadio the medium is a channel of transparent serial radio modems
+// instead of a pair: a node's bytes reach its modem at the serial rate, go on
+// the air in packets (with a preamble, at the air rate, one modem at a time,
+// each waiting for a free channel and a random back-off), reach every other
+// modem after the link's delay and jitter (in order from each sender), and
+// come out of it at the serial rate again. Loss spoils a packet at one
+// receiver. Packets of two senders can follow each other at a receiver in the
+// middle of a frame, as they do on a real radio.
+//
 // Transmissions are serialised. A node that starts while the line is still
 // carrying somebody else's frame is queued behind it and counted as an overlap,
 // which on a real bus would have been a collision; the protocol's carrier
@@ -22,6 +31,7 @@
 #include <BeeBusGlobal.h>
 
 #include <deque>
+#include <map>
 #include <functional>
 #include <memory>
 #include <vector>
@@ -58,12 +68,24 @@ private:
 
 class SimTransport;
 
+// A radio channel (SimMedium::setRadio). airBitsPerSecond 0: a wire.
+struct SimRadio {
+    uint32_t airBitsPerSecond = 0;
+    uint32_t delayUs = 0;        // modem to modem, after the packet's air time
+    uint32_t jitterUs = 0;       // spread of the delay, +- half of it
+    uint16_t packetBytes = 255;  // a modem's packet
+    uint32_t overheadUs = 10000; // preamble, sync, header: air time a packet costs beyond its bytes
+    uint32_t backoffUs = 20000;  // random wait for a free channel
+};
+
 class SimMedium {
 public:
     // bitsPerSecond 0 delivers every byte the moment it is written.
     explicit SimMedium(uint32_t bitsPerSecond = 115200) : _bps(bitsPerSecond) {}
 
     void setLoss(double probability) { _loss = probability; }
+    void setRadio(const SimRadio& radio) { _radio = radio; }
+    const SimRadio& radio() const { return _radio; }
     void seed(uint64_t s) { _rng = Rng(s); }
 
     uint32_t bitsPerSecond() const { return _bps; }
@@ -83,9 +105,14 @@ public:
     uint64_t framesDamaged = 0;     // Receptions spoiled by injected loss
     uint64_t collisions = 0;        // Two senders on the line at once
     uint64_t busyNs = 0;            // Time the line spent carrying bytes
+    uint64_t radioQueueMaxNs = 0;   // Radio: the longest a packet waited for the channel
+    uint64_t airFreeNs() const { return _airFreeNs; }   // Radio: when the channel is next free
 
 private:
+    size_t transmitRadio(SimTransport* from, const uint8_t* data, size_t length, uint64_t start);
     uint32_t _bps;
+    SimRadio _radio;
+    uint64_t _airFreeNs = 0;
     double _loss = 0.0;
     Rng _rng;
     // The transmission that ends last, and whose it is. A sender's own frames
@@ -149,6 +176,10 @@ public:
 
     // When this transmitter's own queued bytes have all gone out.
     uint64_t txBusyUntilNs = 0;
+    // Radio: when this node's modem has put out all it received, and when the
+    // last packet from each sender arrived (they keep their order).
+    uint64_t rxSerialBusyNs = 0;
+    std::map<const SimTransport*, uint64_t> lastFromNs;
 
 private:
     struct Arrival {
