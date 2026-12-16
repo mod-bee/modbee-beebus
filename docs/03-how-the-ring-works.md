@@ -126,7 +126,8 @@ expendable one. IEEE 802.4 resolves it the same way.
 
 ## Joining: gap solicitation
 
-Here is the elegant part.
+A node alone on the bus finds the others by inviting them; a ring of two or
+more is joined by asking (below).
 
 A node passing the token to its successor is asserting something: *the address
 space between me and my successor is empty*. Set the `SOLICIT` bit on that pass
@@ -174,27 +175,28 @@ One byte carries it — a 3-bit exponent and 5-bit mantissa spanning 1 ms to abo
 4 seconds — so it costs the same on a wired segment holding a few milliseconds
 and a radio holding hundreds.
 
-### Announcing, and the sweep behind it
+### Asking in, which is how a ring is joined
 
-Normally a node does not wait to be invited. It sends a single byte into the gap
-after a frame (see [04 - Frame format](04-frame-format.md)), and members that
-hear it invite their own gap on the next turn.
+Invitations are for a node alone on the bus, which has nobody else to hear it.
+A ring of two or more never holds itself quiet for somebody who may be waiting:
+every pass is the token and nothing else, so the ring turns as fast as its
+members answer.
 
-That is what lets the periodic invitation slow down. An invitation costs nothing
-to send — one bit in a header the frame carries anyway — but the whole ring
-holds off for the window, and every member has a gap of its own to invite. On a
-large ring, inviting on every rotation spends most of the rotation finding
-nobody.
+A node that wants in asks instead. Once a rotation the token is passed over its
+address, from the member below it to the member above. In the gap after that
+pass it sends a join request with its own ID (see
+[04 - Frame format](04-frame-format.md)). Every member that hears the request
+takes the node into its list, and the member below it hands it the token on its
+next turn. The joining node needs nothing more: it was waiting for its turn,
+and that turn is its first as a member.
 
-So the rate backs off toward a **sweep**, and the sweep exists only to catch an
-announcement nobody heard. Crucially, it backs off **only once an announcement
-has actually arrived at that node** — which is the proof that a joiner here can
-be heard at all. Where one cannot land, a store-and-forward radio being the
-case, nothing backs off and the sweep stays at every rotation. The medium
-decides this, not a setting.
-
-A gap that turns out to hold somebody returns to every rotation until a round
-finds nobody, so a burst of arrivals is served at full speed.
+The request does not collide with the answer to the pass it follows. No node
+starts a frame until the line has been quiet for a whole gap, so once the
+request's first byte is on the line the successor waits until it has finished.
+A request that is lost costs one rotation: the pass over the node's address
+comes round again, and it asks again. Two nodes waiting in the same gap pick
+different chances from their own IDs, so one asks first and is in before the
+other's turn comes up.
 
 ### The joining sequence, end to end
 
@@ -205,7 +207,8 @@ Node powers up
    │                                 no  ──► start a ring of one
    │                                          (after a staggered wait)
    │
-   ├─ Joining ────── solicited, and our ID is in the gap? ──► Requesting
+   ├─ Joining ────── a pass over our ID? ──► ask in the gap after it
+   │                 a lone node's invitation? ──► Requesting
    │                 nothing for a long time? ──► back to Listening
    │
    ├─ Requesting ─── wait for our contention slot, send a join request

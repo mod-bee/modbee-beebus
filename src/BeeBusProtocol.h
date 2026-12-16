@@ -255,14 +255,9 @@ public:
     void noteCorruptFrame(BeeBusCorruption kind = BeeBusCorruption::Frame,
                           uint32_t noiseBytes = 0);
 
-    // A node saying it is waiting, without claiming to have joined. Changes no
-    // membership: it only puts the search back to its most eager setting, so
-    // the gap it sits in is invited on the next turn instead of whenever the
-    // backoff came round to it.
-    void handleJoinAnnounce();
-
     // Offered once for every frame that completes, from the gap that follows
-    // it. Says this node is waiting, when it is.
+    // it. Asks to join, when this node is waiting and that frame passed the
+    // token over its address.
     void announceIfDue();
 
     // What the line takes to carry a control frame out and an answer back,
@@ -613,6 +608,10 @@ public:
         return hop != nullptr && hop->hasSample();
     }
 
+    // What an answer's own bytes cost where the link does not show them
+    // arriving (see getTokenPassTimeout). Zero on a wire.
+    bb_time_t hiddenFrameMs() const;
+
     // The most the token-pass path may ever wait, however a peer behaves.
     bb_time_t passAllowanceCeiling() const;
 
@@ -895,22 +894,22 @@ private:
     // How far this node has widened its own response window, as a multiplier.
     uint8_t _solicitSpread;
 
-    // Whether an announcement has ever arrived here, which is what says the
-    // line can carry one.
-    bool _announceHeard;
+    // While joining: the last pass heard that went over this node's address,
+    // its two ends, and whether it is the frame just completed. The one who
+    // passed is the member that hands this node the token once it has asked;
+    // the other is the successor it hands it on to.
+    bool _passOverUs = false;
+    uint8_t _passOverFrom = 0;
+    uint8_t _passOverTo = 0;
 
     bool _solicitPending;
     bool _corruptionSinceSolicit;
 
-    // Announcements made since this node started waiting to join, and frames
-    // still to let pass before the next one. Both cleared on entering Joining,
-    // so a node that leaves and comes back says so again.
+    // Requests to join made since this node started waiting, and chances still
+    // to let pass before the next one. Both cleared on entering Joining, so a
+    // node that leaves and comes back asks again.
     uint8_t _announceAttempts;
     uint8_t _announceSkip;
-
-    // Frames heard since the last announcement was spent, which is what earns
-    // the next one.
-    uint8_t _announceIdleFrames;
 
     // Every node hearing a solicitation stays off the bus until the window
     // closes, the successor included: its token is not usable until the gap has

@@ -48,8 +48,6 @@ struct BeeBusConfig {
     // Discovery
     uint8_t solicitBackupRotations = BEEBUS_AUTO; // 6
     uint8_t solicitSpreadMax       = BEEBUS_AUTO; // 16
-    uint8_t announceAttempts       = BEEBUS_AUTO; // 3
-    uint8_t announceRearmFrames    = BEEBUS_AUTO; // 8
     uint8_t announceSpreadFrames   = BEEBUS_AUTO; // 4
 
     // Estimator behaviour
@@ -60,7 +58,7 @@ struct BeeBusConfig {
 
     // Token share
     uint8_t tokenShareMinRatio = BEEBUS_AUTO;     // 4
-    uint8_t tokenShareMax      = BEEBUS_AUTO;     // 4
+    uint8_t tokenShareMax      = BEEBUS_AUTO;     // 1 (off)
 
     // Failsafe
     bool enableFailSafe = false;
@@ -140,7 +138,7 @@ The minimum silence a node leaves before transmitting.
 
 `BEEBUS_AUTO` takes it from the line: two byte times, and never shorter than the
 interval this node looks at the bus in. That is what makes room for a waiting
-node's announcement, so the gap is not merely dead air.
+node's request to join, so the gap is not merely dead air.
 
 ```cpp
 config.interframeGapUs = 20000;   // 20 ms floor
@@ -281,10 +279,11 @@ none of them changes when a node is added or a link slows down. They are also a
 *set* — moving one alone can leave a node declared dead sooner than the ring can
 hand it the token. If you pin one, check the others still make sense beside it.
 
-`solicitSpreadMax` bounds how far the response window may widen, and
-`announceRearmFrames` how much ring traffic a waiting node hears before it may
-announce itself again. `tokenShareMinRatio` and `tokenShareMax` decide when a
-slow link is visited less often than the rest.
+`solicitSpreadMax` bounds how far a lone node's response window may widen, and
+`announceSpreadFrames` over how many chances a waiting node spreads its
+requests to join. `tokenShareMinRatio` and `tokenShareMax` decide when a slow
+link is visited less often than the rest; sharing is off unless
+`tokenShareMax` is set above 1.
 
 `streamWindow` is how many RELIABLE values may be in flight to one peer before
 further changes wait and coalesce, and `rotationsStreamResend` how long a

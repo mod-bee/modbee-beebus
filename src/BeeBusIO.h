@@ -56,10 +56,11 @@ public:
     bool sendJoinRequestFrame(uint8_t srcNodeID);
     bool sendDepartureFrame(uint8_t srcNodeID);
 
-    // Says this node is waiting, into the gap a frame has just left behind.
-    // Refuses unless the first byte can still land inside that gap, since a
-    // gap is only mutual exclusion for as long as everybody is still in it.
-    bool announcePresence();
+    // Asks to join, with this node's ID, into the gap a frame has just left
+    // behind. Refuses unless the first byte can still land inside that gap,
+    // since a gap is only mutual exclusion for as long as everybody is still
+    // in it.
+    bool requestJoin(uint8_t srcNodeID);
 
     // --- Measured bus timing ---
 
@@ -97,6 +98,10 @@ public:
 
     // The longest any frame can occupy the line, in milliseconds rounded up.
     bb_time_t maxFrameAirMs() const;
+
+    // The longest a frame of the size this segment is configured for
+    // (frameCeiling) costs the link, in milliseconds rounded up.
+    bb_time_t ceilingFrameMs() const;
 
     // --- What the link really carries ---
     //

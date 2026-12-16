@@ -117,12 +117,6 @@ void BeeBusIO::processIncoming() {
         if (byte == BEEBUS_FLAG) {
             if (_inFrame && _primaryRxPos >= BEEBUS_MIN_FRAME_LEN) {
                 queueAssembledFrame();
-            } else if (_inFrame && _primaryRxPos == 2 &&
-                       _primaryRxBuffer[1] == BEEBUS_ANNOUNCE_BYTE) {
-                // Somebody spoke in the gap. One byte is short of any frame, so
-                // the two flags around it belong to the frames either side and
-                // the announcement costs nothing but itself.
-                _protocol.handleJoinAnnounce();
             } else if (_inFrame && _primaryRxPos > 1) {
                 incrementFramingError();   // Runt between two flags
             }
@@ -688,11 +682,10 @@ bool BeeBusIO::sendTokenFrame(const BeeBusHeader& tokenHeader) {
 }
 
 bool BeeBusIO::sendJoinRequestFrame(uint8_t srcNodeID) {
-    // No gap check, and deliberately. This is sent in a slot of a contention
-    // window, and the slot is the arbitration: a node that waits for quiet
-    // instead misses the slot it was given and answers in somebody else's,
-    // which is the collision the slotting exists to prevent. Carrier sense on
-    // top of a schedule fights the schedule.
+    // No gap check, and deliberately. It is sent either in a slot of a lone
+    // node's contention window, where the slot is the arbitration, or inside
+    // the gap after a frame (requestJoin), where waiting for quiet would be
+    // too late.
     BeeBusHeader header;
     header.srcNodeID = srcNodeID;
     header.joined(srcNodeID);        // First person: we are the one joining
@@ -706,27 +699,27 @@ bool BeeBusIO::sendJoinRequestFrame(uint8_t srcNodeID) {
     return sendFrame(buffer, frameLen);
 }
 
-bool BeeBusIO::announcePresence() {
+bool BeeBusIO::requestJoin(uint8_t srcNodeID) {
     if (_transport == nullptr) {
         return false;
     }
 
     // Nothing is known about the line yet, so there is no telling whether the
-    // byte would land in time. Wait to be invited instead.
+    // request would start in time.
     const bb_time_t byteUs = lineByteTimeUs();
     if (byteUs == 0) {
         return false;
     }
 
-    // It has to be over before the gap is, or the ring transmits across it.
-    // The gap is at least two byte times wide, so one byte started now always
-    // fits; started late it does not.
+    // Started inside the gap the frame just heard left behind: its first byte
+    // is on the line before any member's gap has run out, and the rest follow
+    // back to back, so no member sees the quiet it waits for until the request
+    // is over. Started late, the next holder may already be talking.
     if (silenceUs() + byteUs >= effectiveGapUs()) {
         return false;
     }
 
-    const uint8_t byte = BEEBUS_ANNOUNCE_BYTE;
-    return _transport->write(&byte, 1) == 1;
+    return sendJoinRequestFrame(srcNodeID);
 }
 
 bool BeeBusIO::sendDepartureFrame(uint8_t srcNodeID) {
@@ -1325,6 +1318,10 @@ bb_time_t BeeBusIO::silenceUs() const {
 
 bb_time_t BeeBusIO::maxFrameAirMs() const {
     return (bb_time_t)(((uint64_t)BEEBUS_MAX_WIRE_FRAME * carriedByteTimeUs() + 999) / 1000);
+}
+
+bb_time_t BeeBusIO::ceilingFrameMs() const {
+    return (bb_time_t)(((uint64_t)frameCeiling() * carriedByteTimeUs() + 999) / 1000);
 }
 
 bb_time_t BeeBusIO::frameAirMs() const {

@@ -205,11 +205,14 @@ inline T bb_setting(T configured, T builtIn) {
 
 // Uneven token distribution: a node whose hop costs at least MIN_RATIO times
 // the average of the rest is visited every Nth rotation instead of every one,
-// capped at MAX. The ratio comes from the per-hop estimates, so a ring where
-// every hop costs the same skips nobody. The cap keeps a skipped node's turn
-// well inside its own membership window.
+// capped at MAX. Off unless asked for (MAX 1): every member is handed the token
+// every rotation. On a link with delay the hop a node times from its own pass
+// is a frame out and the answer back, and the rest are not timed the same
+// way, so the ratio reads a ring whose hops all cost the same as uneven and
+// skips its members in turn. Where it is set, the cap keeps a skipped node's
+// turn well inside its own membership window.
 #define BEEBUS_TOKEN_SHARE_MIN_RATIO  4
-#define BEEBUS_TOKEN_SHARE_MAX        4
+#define BEEBUS_TOKEN_SHARE_MAX        1
 
 // Per-hop allowance for the token-pass timeout before that peer's link has been
 // timed. A starting point only: four hops replace it.
@@ -231,19 +234,8 @@ inline bb_time_t bb_spread(uint32_t seed, bb_time_t span) {
     return (bb_time_t)(hash % (uint32_t)span);
 }
 
-#define BEEBUS_ANNOUNCE_ATTEMPTS             3
-
-// Frames a node hears while still waiting before it may announce again. The
-// ring's own traffic sets the rate, so it means the same on any medium and at
-// any size, where an interval in milliseconds would not. Without it a node
-// arriving at a ring that is not soliciting says so three times and then waits
-// in silence for however long the ring takes to come round to its gap.
-// Well inside the backup sweep, because announcing is how a node normally gets
-// in and the sweep is only what catches one that was not heard.
-#define BEEBUS_ANNOUNCE_REARM_FRAMES         8
-
-// Frames an announcement is spread over on a retry. Two nodes woken by the
-// same frame announce on the same one; picking a different frame each
+// Chances a request to join is spread over after each one. Two nodes waiting
+// in the same gap ask after the same pass; picking a different pass each
 // separates them without needing a timer finer than one pass through loop().
 #define BEEBUS_ANNOUNCE_SPREAD_FRAMES        4
 
@@ -262,6 +254,8 @@ inline uint64_t bb_isqrt64(uint64_t n) {
 // Smoothed estimate of a recurring interval: TCP's round-trip estimator
 // (RFC 6298) in integer arithmetic. The variance term is what makes it fit a
 // radio, whose collision avoidance gives a modest mean and a wide spread.
+#define BEEBUS_ESTIMATOR_SCALE 16
+
 class BeeBusEstimator {
 public:
     void reset() {
@@ -273,9 +267,16 @@ public:
     void addSample(bb_time_t sample) {
         if (sample > BEEBUS_TIMING_CEILING_MS) sample = BEEBUS_TIMING_CEILING_MS;
 
+        // Held in sixteenths of a millisecond. In whole milliseconds an
+        // eighth of a difference under 8 ms is nothing at all: an estimate
+        // under 8 ms could never come down, nor one go up by less than 4, and
+        // a ring that ran faster than its first few hops was timed at those
+        // hops for good.
+        const int32_t scaled = (int32_t)sample * BEEBUS_ESTIMATOR_SCALE;
+
         if (_samples == 0) {
-            _srtt = sample;
-            _rttvar = sample / 2;
+            _srtt = (bb_time_t)scaled;
+            _rttvar = (bb_time_t)(scaled / 2);
             _samples = 1;
             return;
         }
@@ -288,7 +289,7 @@ public:
 
         // Signed, because a sample below the current estimate has to pull it
         // down as well as up.
-        const int32_t diff = (int32_t)sample - (int32_t)_srtt;
+        const int32_t diff = scaled - (int32_t)_srtt;
         const int32_t magnitude = diff < 0 ? -diff : diff;
 
         _rttvar = (bb_time_t)((int32_t)_rttvar + (magnitude - (int32_t)_rttvar) / 4);
@@ -308,16 +309,16 @@ public:
     bool hasSample() const { return _samples > 0; }
 
     // The mean interval, without any allowance for spread.
-    bb_time_t smoothed() const { return _srtt; }
-    bb_time_t variation() const { return _rttvar; }
+    bb_time_t smoothed() const { return (_srtt + BEEBUS_ESTIMATOR_SCALE / 2) / BEEBUS_ESTIMATOR_SCALE; }
+    bb_time_t variation() const { return (_rttvar + BEEBUS_ESTIMATOR_SCALE / 2) / BEEBUS_ESTIMATOR_SCALE; }
 
     // How long to wait before concluding something did not happen: the mean
     // plus four times the observed spread.
     // The floor is the caller's to state: it describes the host the estimate
     // will be acted on by, which an estimator of network timing cannot know.
     bb_time_t timeout(bb_time_t floorMs) const {
-        const bb_time_t margin = _rttvar * 4;
-        bb_time_t value = _srtt + (margin > 1 ? margin : 1);
+        const bb_time_t margin = variation() * 4;
+        bb_time_t value = smoothed() + (margin > 1 ? margin : 1);
 
         if (value < floorMs) value = floorMs;
         if (value > BEEBUS_TIMING_CEILING_MS) value = BEEBUS_TIMING_CEILING_MS;
@@ -332,10 +333,10 @@ public:
     // minutes to be noticed. Floor and ceiling are per interval, as above.
     bb_time_t timeoutOver(uint8_t count, bb_time_t floorMs) const {
         if (count == 0) return 0;
-        const uint64_t margin = (uint64_t)_rttvar * 4u;
+        const uint64_t margin = (uint64_t)variation() * 4u;
         uint64_t spread = bb_isqrt64(margin * margin * count);
         if (spread < 1) spread = 1;
-        uint64_t value = (uint64_t)_srtt * count + spread;
+        uint64_t value = (uint64_t)smoothed() * count + spread;
         const uint64_t floor = (uint64_t)floorMs * count, ceiling = (uint64_t)BEEBUS_TIMING_CEILING_MS * count;
         if (value < floor) value = floor;
         if (value > ceiling) value = ceiling;
@@ -343,8 +344,8 @@ public:
     }
 
 private:
-    bb_time_t _srtt = 0;
-    bb_time_t _rttvar = 0;
+    bb_time_t _srtt = 0;     // In 1/BEEBUS_ESTIMATOR_SCALE ms
+    bb_time_t _rttvar = 0;   // Likewise
     uint8_t _samples = 0;
 };
 

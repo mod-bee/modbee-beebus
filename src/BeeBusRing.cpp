@@ -41,6 +41,17 @@ void BeeBusProtocol::observeFrame(const BeeBusHeader& header, bb_time_t airMs, u
         return;
     }
 
+    // While joining: whether this frame hands the token over our address, which
+    // is the gap a request to join goes into (announceIfDue), and the two ends
+    // of that pass, which are the members either side of us once we are in.
+    if (_state == BeeBusState::Joining) {
+        _passOverUs = next != 0 && bb_inGap(_nodeID, src, next);
+        if (_passOverUs) {
+            _passOverFrom = src;
+            _passOverTo = next;
+        }
+    }
+
     // Any frame that passed the CRC proves our receive path still works,
     // whoever sent it and whatever it says.
     const bb_time_t now = bb_millis();
@@ -757,8 +768,13 @@ bb_time_t BeeBusProtocol::hopDerivedRotation() const {
     bb_time_t total = 0;
     bb_time_t timed = 0;
     for (uint8_t i = 0; i < _ringMemberCount; i++) {
+        // Settled estimates only, the same rule getHopTimeout keeps. One
+        // sample says little: a peer just back in the ring is timed first by
+        // whatever frame it happened to answer, and that one figure, standing
+        // in for every member below, made a rotation a few milliseconds long
+        // and capped every pass at that.
         const BeeBusEstimator* hop = _hopTiming.find(_ringMembers[i]);
-        if (hop == nullptr) continue;
+        if (hop == nullptr || !hop->isReady()) continue;
         total += hop->timeout(timingFloor());
         timed++;
     }
@@ -797,7 +813,7 @@ bb_time_t BeeBusProtocol::hopSpan(uint8_t rotations) const {
     uint64_t mean = 0, variance = 0, timed = 0;
     for (uint8_t i = 0; i < _ringMemberCount; i++) {
         const BeeBusEstimator* hop = _hopTiming.find(_ringMembers[i]);
-        if (hop == nullptr || !hop->hasSample()) continue;
+        if (hop == nullptr || !hop->isReady()) continue;
         const uint64_t spread = hop->variation();
         mean += hop->smoothed();
         variance += spread * spread;
@@ -854,17 +870,24 @@ bb_time_t BeeBusProtocol::livenessTimeout(uint8_t rotations, bb_time_t configure
     // One sample is enough here, unlike the clean-rotation family: declaring a
     // healthy node dead costs more than noticing a dead one late, and an early
     // estimate errs long.
+    // And one frame as long as frames may be on this segment. Rotations are
+    // timed with whatever was sent in them, mostly tokens, and on a fast ring
+    // sixteen of them come to less than one full frame: a member was then
+    // removed while its frame was still arriving, by a node that could hear it
+    // arriving. Whoever sends one, any window may hold one.
+    const bb_time_t frame = _io != nullptr ? _io->ceilingFrameMs() : 0;
+
     if (_observedRotation.hasSample()) {
         const bb_time_t observed = _observedRotation.timeoutOver(rotations, timingFloor());
         const bb_time_t hops = hopSpan(rotations);
-        return hops > observed ? hops : observed;
+        return (hops > observed ? hops : observed) + frame;
     }
 
     // Nothing measured, so the presumed rotation stands in. No further margin
     // on top: it is already generous and the rotation count is a large
     // multiple, so the two compound. The margin belongs to the rotation
     // estimate, not to every timeout derived from it.
-    return (bb_time_t)rotations * presumedRotation();
+    return (bb_time_t)rotations * presumedRotation() + frame;
 }
 
 bb_time_t BeeBusProtocol::lineByteTimeUs() const {
@@ -1003,7 +1026,25 @@ bb_time_t BeeBusProtocol::getTokenPassTimeout(uint8_t nodeID) const {
     }
 
     const bb_time_t ceiling = passAllowanceCeiling();
-    return allowance > ceiling ? ceiling : allowance;
+    return (allowance > ceiling ? ceiling : allowance) + hiddenFrameMs();
+}
+
+bb_time_t BeeBusProtocol::hiddenFrameMs() const {
+    // The answer's own bytes, where the link keeps them out of sight. A hop is
+    // timed less the line time of the frame that closed it, and a pass is given
+    // up unless that frame's bytes are already arriving. On a link that hands
+    // a frame over only once all of it has crossed (its bytes cost more than
+    // the serial side shows), nothing arrives while the answer is under way,
+    // and without this a pass is given up while its answer is still coming:
+    // the retry then follows the answer down a link that is already slow, a
+    // second token is on it, and each pass waits behind the last. The excess
+    // over the line's own byte time is that cost, zero on a wire, for a frame
+    // as long as frames now are.
+    if (_io == nullptr) return 0;
+    const bb_time_t carried = _io->carriedByteTimeUs();
+    const bb_time_t line = _io->lineByteTimeUs();
+    if (carried <= line) return 0;
+    return (bb_time_t)(((uint64_t)(carried - line) * _io->frameLimit() + 999) / 1000);
 }
 
 bb_time_t BeeBusProtocol::passAllowanceCeiling() const {

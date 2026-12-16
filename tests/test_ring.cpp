@@ -151,15 +151,20 @@ void passedOver(uint32_t bitsPerSecond, const sim::SimRadio* radio, uint64_t set
     net.transport(1).setDeaf(false);
     net.transport(2).setDeaf(false);
     const uint64_t droppedAt = net.nowMs();
-    CHECK(a.isMember(3));   // Node 1 still thinks itself in
+    // Node 1 may still think itself in, or may already have seen enough passes
+    // go round it to ask back in: on a fast wire the others take longer to
+    // remove it than it takes to notice. Either way it must be back soon.
 
     REQUIRE(net.runUntil([&]() { return b.isMember(1) && c.isMember(1) && a.isMember(2) && a.isMember(3); }, 1800000));
     const uint64_t backMs = net.nowMs() - droppedAt;
     NOTE("passed over: back in the ring %.1f s after it was removed, %.1f rotations of %u ms",
          backMs / 1000.0, (double)backMs / rotation, (unsigned)rotation);
     // Counted in passes heard (BEEBUS_PASSES_WITHOUT_TURN for each member),
-    // well inside the rejoin timeout that would otherwise bring it back.
-    CHECK(backMs < (uint64_t)rotation * BEEBUS_ROTATIONS_REJOIN / 2u);
+    // well inside the rejoin timeout that would otherwise bring it back. That
+    // timeout, like every liveness window, allows one full-length frame on top
+    // of its rotations; at least its time on the line.
+    const uint64_t frameMs = (uint64_t)BEEBUS_MAX_TX_BUFFER * 10000u / bitsPerSecond + 1;
+    CHECK(backMs < ((uint64_t)rotation * BEEBUS_ROTATIONS_REJOIN + frameMs) / 2u);
     net.medium.onTransmit = nullptr;
 }
 
@@ -182,4 +187,76 @@ BB_TEST(passed_over_member_rejoins_over_radio) {
     radio.overheadUs = 30000;
     radio.backoffUs = 20000;
     passedOver(115200, &radio, 60000);
+}
+
+// A ring with nobody waiting to join holds no window open for one: every pass
+// is the token and nothing else, so the ring turns as fast as its members
+// answer. A node that arrives later asks to join over the pass that crosses
+// its address and is handed the token on the next one, a few rotations after
+// it first hears the ring rather than after a sweep comes round to it.
+namespace {
+
+void lateJoiner(uint32_t bitsPerSecond, const sim::SimRadio* radio, uint64_t settleMs,
+                const char* name) {
+    SimNetwork net(bitsPerSecond, 17);
+    if (radio != nullptr) {
+        net.stepUs = 500;
+        net.medium.setRadio(*radio);
+    }
+    BeeBusAPI& a = net.add(1);
+    BeeBusAPI& c = net.add(3);
+    REQUIRE(net.formRing(600000));
+    net.runMs(settleMs);
+    const uint32_t rotation = a.getRotationTime();
+    REQUIRE(rotation > 0);
+
+    unsigned frames = 0, solicits = 0;
+    net.medium.onTransmit = [&](const sim::SimTransport*, const uint8_t* data, size_t len) {
+        const std::vector<uint8_t> body = sim::unescapeFrame(data, len);
+        if (body.size() <= BEEBUS_HDR_FLAGS) return;
+        frames++;
+        if (body[BEEBUS_HDR_FLAGS] & BEEBUS_HDR_SOLICIT) solicits++;
+    };
+    net.runMs((uint64_t)rotation * 50);
+    CHECK(frames >= 50);
+    CHECK_EQ(solicits, 0u);
+    NOTE("%s: a ring of two, %u frames in 50 rotations of %u ms, %u of them solicitations", name,
+         frames, (unsigned)rotation, solicits);
+
+    // Node 2 sits between the two: in the gap of node 1's passes to 3.
+    BeeBusAPI& b = net.add(2);
+    const uint64_t t0 = net.nowMs();
+    REQUIRE(net.runUntil([&]() {
+        return a.isMember(2) && c.isMember(2) && b.isMember(1) && b.isMember(3) && b.isConnected();
+    }, 600000));
+    const uint64_t joinMs = net.nowMs() - t0;
+    NOTE("%s: node 2 in %.2f s after it started, %.1f rotations; %u solicitations meanwhile", name,
+         joinMs / 1000.0, (double)joinMs / rotation, solicits);
+    CHECK_EQ(solicits, 0u);
+
+    // In for good: the ring of three goes on without anyone dropped.
+    const uint8_t before = a.getMemberCount();
+    net.runMs((uint64_t)rotation * 60);
+    CHECK_EQ(before, 3);
+    CHECK(a.getMemberCount() == 3 && b.getMemberCount() == 3 && c.getMemberCount() == 3);
+    net.medium.onTransmit = nullptr;
+}
+
+} // namespace
+
+BB_TEST(late_node_joins_without_solicitation) {
+    lateJoiner(115200, nullptr, 2000, "wire");
+}
+
+// The slow link of passed_over_member_rejoins_over_radio.
+BB_TEST(late_node_joins_without_solicitation_over_radio) {
+    sim::SimRadio radio;
+    radio.airBitsPerSecond = 62500;
+    radio.delayUs = 100000;
+    radio.jitterUs = 100000;
+    radio.packetBytes = 200;
+    radio.writeMaxBytes = 200;
+    radio.overheadUs = 30000;
+    radio.backoffUs = 20000;
+    lateJoiner(115200, &radio, 60000, "radio");
 }

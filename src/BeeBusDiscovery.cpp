@@ -143,8 +143,16 @@ bool BeeBusProtocol::hasJoinWaitTimedOut() const {
 
 // --- Pacing ---
 bool BeeBusProtocol::shouldSolicitThisRotation() {
-    // The invitation rides in a header the token carries anyway; what it costs
-    // is the successor's wait for the window. Backs off while nothing changes.
+    // Only a node alone on the bus invites. A ring of two or more never holds
+    // itself quiet for somebody who may be waiting: a node that wants in asks,
+    // with its ID, in the gap after the pass that goes over its address
+    // (announceIfDue), every member that hears it takes it in, and the one
+    // below it hands it the token on its next turn. Nothing to wait out.
+    if (_ringMemberCount > 1) {
+        return false;
+    }
+
+    // The invitation rides in a header the token carries anyway.
     if (_rotationsSinceSolicit < _solicitInterval) {
         _rotationsSinceSolicit++;
         return false;
@@ -168,19 +176,6 @@ void BeeBusProtocol::noteSolicitSent() {
             _solicitInterval = 1;
             _solicitSpread = bb_doubleUpTo(_solicitSpread,
                 bb_setting<uint8_t>(_config.solicitSpreadMax, BEEBUS_SOLICIT_SPREAD_MAX));
-        } else if (_announceHeard &&
-                   _solicitInterval < bb_setting<uint8_t>(_config.solicitBackupRotations, BEEBUS_SOLICIT_BACKUP_ROTATIONS)) {
-            // Nobody there, and a node that wanted in could have said so. Ask
-            // less often, down to the backup rate.
-            //
-            // Evidence sets this, not the medium, which is what makes one rule
-            // fit both. Where an announcement lands, a gap is empty by the time
-            // the sweep reaches it and the ring keeps its rotation for its own
-            // work. Where one cannot land, a store-and-forward radio being the
-            // case in point, the sweep is the only thing that finds a waiting
-            // node, so it stays at every rotation.
-            _solicitInterval = bb_doubleUpTo(_solicitInterval,
-                bb_setting<uint8_t>(_config.solicitBackupRotations, BEEBUS_SOLICIT_BACKUP_ROTATIONS));
         }
 
         // A round nothing collided in did not need the room it took.
@@ -204,16 +199,9 @@ void BeeBusProtocol::noteSolicitSent() {
 
 void BeeBusProtocol::resetSolicitPacing() {
     // Membership changed, so whatever contention there was is one node smaller.
-    // The rate is left alone where a joiner can announce itself: somebody else
-    // arriving says nothing about this node's own gap, and winding every member
-    // back to inviting on every rotation whenever anyone joins costs a large
-    // ring its rotation for as long as nodes keep arriving.
-    //
-    // Where nothing can announce itself, a membership change is the only sign a
-    // node gets that others may be waiting, so it goes back to asking.
-    if (!_announceHeard) {
-        _solicitInterval = 1;
-    }
+    // Only a node alone invites at all (shouldSolicitThisRotation), and one
+    // just left alone asks on its next turn.
+    _solicitInterval = 1;
     _rotationsSinceSolicit = 0;
     _solicitPending = false;
     _corruptionSinceSolicit = false;
@@ -235,7 +223,9 @@ void BeeBusProtocol::resetJoiningState() {
     _lastTokenSeen = 0;
 
     // Whatever was learnt about the last segment does not carry to the next.
-    _announceHeard = false;
+    _passOverUs = false;
+    _passOverFrom = 0;
+    _passOverTo = 0;
     _joinWaitStart = bb_millis();
     _solicitedUs = false;
     _joinAnswerAt = 0;
@@ -243,60 +233,44 @@ void BeeBusProtocol::resetJoiningState() {
 }
 
 void BeeBusProtocol::announceIfDue() {
-    // Only while waiting to join, and only for a bounded number of attempts.
+    // Only while waiting to join, and only in the gap after a pass that went
+    // over this node's address: the member that made it is the one that will
+    // hand this node the token, on its next turn, once it has heard the
+    // request. That comes round once a rotation, so a request lost on the way
+    // is made again a rotation later, and one that was heard is answered with
+    // the token before the next chance to ask comes up.
     if (_state != BeeBusState::Joining || !_io) {
         return;
     }
-    if (_announceAttempts >= bb_setting<uint8_t>(_config.announceAttempts, BEEBUS_ANNOUNCE_ATTEMPTS)) {
-        // Still here, and nothing has invited anybody since the last burst.
-        // Earned by the ring's own traffic, so a node arriving at a ring that
-        // has backed off keeps saying so instead of falling silent after its
-        // first three frames.
-        if (_announceIdleFrames < bb_setting<uint8_t>(_config.announceRearmFrames, BEEBUS_ANNOUNCE_REARM_FRAMES)) {
-            _announceIdleFrames++;
-            return;
-        }
-        _announceIdleFrames = 0;
-        _announceAttempts = 0;
+    const bool passOver = _passOverUs;
+    _passOverUs = false;
+    if (!passOver) {
+        return;
     }
 
-    // Skipping whole frames separates two nodes woken by the same one. A gap is
-    // too short to hold a backoff and too short to be scheduled within.
+    // Skipping whole chances separates two nodes waiting in the same gap. A gap
+    // is too short to hold a backoff and too short to be scheduled within.
     if (_announceSkip != 0) {
         _announceSkip--;
         return;
     }
 
-    if (!_io->announcePresence()) {
+    if (!_io->requestJoin(_nodeID)) {
         return;
     }
 
-    _announceAttempts++;
+    // Both ends of the pass are members of the ring being joined: the one
+    // that hands us the token, whose pass we must recognise as our ring's,
+    // and the one we hand it on to. The rest is learnt from the ring's passes,
+    // as any member learns it.
+    admitMember(_passOverFrom);
+    admitMember(_passOverTo);
+
+    if (_announceAttempts < 0xFF) _announceAttempts++;
     _announceSkip = (uint8_t)bb_spread(
         (uint32_t)_nodeID * 977u + _announceAttempts, bb_setting<uint8_t>(_config.announceSpreadFrames, BEEBUS_ANNOUNCE_SPREAD_FRAMES));
 
-    BEEBUS_DEBUG_PROTOCOL("JOINING: announced, attempt %d", _announceAttempts);
-}
-
-void BeeBusProtocol::handleJoinAnnounce() {
-    // Only a member has a gap to invite. A joiner hearing its own byte echoed
-    // back, or another joiner's, has nothing to do with it.
-    if (_state != BeeBusState::Member) {
-        return;
-    }
-
-    BEEBUS_DEBUG_PROTOCOL("JOIN: somebody is waiting");
-
-    // Proof that a joiner here can be heard, which is what lets the sweep slow
-    // down at all.
-    _announceHeard = true;
-
-    // Nothing is admitted, so it does not matter that only part of the ring
-    // heard it. Set to fire on this node's next turn rather than reset to
-    // zero, which would spend a turn counting first.
-    _solicitInterval = 1;
-    _rotationsSinceSolicit = _solicitInterval;
-    _corruptionSinceSolicit = false;
+    BEEBUS_DEBUG_PROTOCOL("JOINING: asked to join after Node %d's pass, attempt %d", _passOverFrom, _announceAttempts);
 }
 
 void BeeBusProtocol::noteCorruptFrame(BeeBusCorruption kind, uint32_t noiseBytes) {
@@ -372,10 +346,6 @@ void BeeBusProtocol::handleSolicitation(const BeeBusHeader& header, bool fromOur
         }
         return;
     }
-
-    // The ring is inviting, so there is nothing to tell it. Only a ring that
-    // has stopped asking is worth announcing to, and this is what says so.
-    _announceIdleFrames = 0;
 
     if (!bb_inGap(_nodeID, header.srcNodeID, header.successorID)) {
         return;   // Somebody else's gap

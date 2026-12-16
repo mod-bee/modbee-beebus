@@ -365,6 +365,16 @@ inline BeeBusScalar bb_scalarOf(T value) {
 #define BEEBUS_TOP_RESULT          0x0C   // What the owner did with a write that asked
 #define BEEBUS_TOP_SESSION         0x0D   // A node's session, announced once after it joins
 
+// The SESSION section's length, padded with zeros: long enough that the frames
+// a node opens its membership with stand apart from tokens by more than a
+// control frame. They are then the first points from which every node on the
+// segment can fit what a byte costs the link (BeeBusRateFit), before anything
+// depends on it. Until then a node prices every pass at the line's rate, and
+// on a link that carries bytes slower than its serial side the first data
+// frames were retried before their answers could arrive, the retries were
+// never timed, and the token was duplicated on its way round.
+#define BEEBUS_SESSION_PDU_BYTES   (4 * BEEBUS_CONTROL_FRAME_MAX)
+
 inline const char* bb_topicOpcodeName(uint8_t opcode) {
     switch (opcode) {
         case BEEBUS_TOP_PUBLISH:      return "PUBLISH";

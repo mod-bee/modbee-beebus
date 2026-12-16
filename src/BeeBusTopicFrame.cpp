@@ -88,6 +88,14 @@ public:
 
     bool atEnd() const { return _pos == _length; }
 
+    // Past whatever is left, provided it is all zeros: padding.
+    bool zeros() {
+        for (; _pos < _length; _pos++) {
+            if (_data[_pos] != 0) return false;
+        }
+        return true;
+    }
+
 private:
     const uint8_t* _data;
     uint16_t _length;
@@ -293,7 +301,7 @@ bool BeeBusTopicFrame::parse(const uint8_t* pdu, uint16_t length, BeeBusTopicPdu
         }
 
         case BEEBUS_TOP_SESSION:
-            if (!reader.be16(out.session)) return false;
+            if (!reader.be16(out.session) || !reader.zeros()) return false;
             break;
 
         case BEEBUS_TOP_READ:
@@ -591,6 +599,8 @@ bool BeeBusTopicFrame::buildSession(BeeBusBytes& out, uint16_t session) {
     bb_packBE16(field, session);
     out.push_back(BEEBUS_TOP_SESSION);
     out.insert(out.end(), field, field + sizeof(field));
+    // Zeros to BEEBUS_SESSION_PDU_BYTES, which a reader skips.
+    while (out.size() < BEEBUS_SESSION_PDU_BYTES) out.push_back(0);
     return true;
 }
 

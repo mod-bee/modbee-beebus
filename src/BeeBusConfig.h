@@ -106,13 +106,12 @@ struct BeeBusConfig {
 
     // --- Discovery ---
     //
-    // How a node that wants in gets noticed, and how hard the ring looks for
-    // one that cannot be. BEEBUS_AUTO uses the built-in figure.
-    uint8_t solicitBackupRotations = BEEBUS_AUTO;  // Rotations between sweeps
-    uint8_t solicitSpreadMax       = BEEBUS_AUTO;  // How far the window may widen
-    uint8_t announceAttempts       = BEEBUS_AUTO;  // Announcements in one burst
-    uint8_t announceRearmFrames    = BEEBUS_AUTO;  // Quiet frames earning the next burst
-    uint8_t announceSpreadFrames   = BEEBUS_AUTO;  // Frames an announcement backs off over
+    // How a node that wants in gets in: it asks in the gap after the pass over
+    // its address, and a node alone on the bus invites. BEEBUS_AUTO uses the
+    // built-in figure.
+    uint8_t solicitBackupRotations = BEEBUS_AUTO;  // Join wait, in a lone node's invitations
+    uint8_t solicitSpreadMax       = BEEBUS_AUTO;  // How far a lone node's window may widen
+    uint8_t announceSpreadFrames   = BEEBUS_AUTO;  // Chances a request to join backs off over
 
     // --- Estimator behaviour ---
     //

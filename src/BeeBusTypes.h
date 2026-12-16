@@ -40,7 +40,6 @@ inline uint16_t bb_unpackBE16(const uint8_t* in) {
 // It admits nobody, so it needs no address and nothing has to agree on it: it
 // says only that somebody is waiting, and whoever hears it invites its own gap
 // on the next turn. A byte the line invented costs one invitation.
-#define BEEBUS_ANNOUNCE_BYTE     0x55    // Alternating bits; not FLAG or ESC
 
 // The longest frame, from the opening flag to the end of the CRC, unescaped.
 // 1024 by default: a frame carries several sections (each at most 511 bytes,
