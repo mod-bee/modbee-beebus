@@ -537,6 +537,7 @@ public:
 
     // The longest a rotation can be given its hops. Zero until a hop is seen.
     bb_time_t hopDerivedRotation() const;
+    bb_time_t hopSpan(uint8_t rotations) const;
 
     // Derives a ring-wide timeout.
     //

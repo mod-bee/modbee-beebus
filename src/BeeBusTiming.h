@@ -235,6 +235,18 @@ inline bb_time_t bb_spread(uint32_t seed, bb_time_t span) {
 // separates them without needing a timer finer than one pass through loop().
 #define BEEBUS_ANNOUNCE_SPREAD_FRAMES        4
 
+// The integer square root, rounded down.
+inline uint64_t bb_isqrt64(uint64_t n) {
+    uint64_t r = 0, bit = (uint64_t)1 << 62;
+    while (bit > n) bit >>= 2;
+    while (bit != 0) {
+        if (n >= r + bit) { n -= r + bit; r = (r >> 1) + bit; }
+        else r >>= 1;
+        bit >>= 2;
+    }
+    return r;
+}
+
 // Smoothed estimate of a recurring interval: TCP's round-trip estimator
 // (RFC 6298) in integer arithmetic. The variance term is what makes it fit a
 // radio, whose collision avoidance gives a modest mean and a wide spread.
@@ -285,6 +297,7 @@ public:
 
     // The mean interval, without any allowance for spread.
     bb_time_t smoothed() const { return _srtt; }
+    bb_time_t variation() const { return _rttvar; }
 
     // How long to wait before concluding something did not happen: the mean
     // plus four times the observed spread.
@@ -297,6 +310,24 @@ public:
         if (value < floorMs) value = floorMs;
         if (value > BEEBUS_TIMING_CEILING_MS) value = BEEBUS_TIMING_CEILING_MS;
         return value;
+    }
+
+    // The same for `count` intervals in a row. Their means add up; their
+    // spreads do not, since independent variations partly cancel: the spread
+    // of a sum grows with the square root of how many it adds. Counted per
+    // interval instead, a window of sixteen rotations allowed for every one of
+    // them being at its worst at once, and on a slow radio a dead node took
+    // minutes to be noticed. Floor and ceiling are per interval, as above.
+    bb_time_t timeoutOver(uint8_t count, bb_time_t floorMs) const {
+        if (count == 0) return 0;
+        const uint64_t margin = (uint64_t)_rttvar * 4u;
+        uint64_t spread = bb_isqrt64(margin * margin * count);
+        if (spread < 1) spread = 1;
+        uint64_t value = (uint64_t)_srtt * count + spread;
+        const uint64_t floor = (uint64_t)floorMs * count, ceiling = (uint64_t)BEEBUS_TIMING_CEILING_MS * count;
+        if (value < floor) value = floor;
+        if (value > ceiling) value = ceiling;
+        return (bb_time_t)value;
     }
 
 private:

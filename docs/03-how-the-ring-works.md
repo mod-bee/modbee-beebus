@@ -348,6 +348,27 @@ estimate restarts from the clean one, so a ring busy from the start does not
 spend its first minute with liveness windows so wide that a node going silent
 is never let go.
 
+An observed rotation many times longer than the clean one was a recovery and
+is clamped, but never below the ring as it is now made up: the hops of its
+current members added up. A clean rotation measured while the ring was one or
+two nodes would otherwise hold every rotation of the grown ring down to the
+small one's.
+
+### Windows of several rotations
+
+A window of *k* rotations is *k* times the mean rotation plus four times its
+spread counted **once**, for the whole span — `k × mean + 4 × spread × √k` —
+not *k* times a one-rotation timeout. Independent variations partly cancel, so
+the spread of a sum grows with the square root of how many it adds. Counted per
+rotation, sixteen rotations allowed for every one of them being at its worst at
+once, and on a slow radio a dead node took minutes longer to be noticed.
+
+Such a window is also never shorter than the ring as it is now made up: every
+current member's hop mean added up, their spreads combined the same way. The
+rotation estimates trail the ring when it grows; hops are known per peer the
+moment a newcomer is heard. This applies to every window that counts rotations:
+membership, still-there, isolation, rejoin, reclaim, operations and streams.
+
 ### The rotation counts
 
 Dimensionless on purpose — none of them changes when you add a node or a link
@@ -359,7 +380,7 @@ slows down.
 | `BEEBUS_ROTATIONS_ISOLATION` | 32 | Silence before we conclude *we* are the problem |
 | `BEEBUS_ROTATIONS_TOKEN_GIVEUP` | 2 | One wait for a successor to accept the token |
 | `BEEBUS_ROTATIONS_STILL_THERE` | 4 | Silence before a peer refusing the token counts as gone |
-| `BEEBUS_ROTATIONS_RECLAIM` | 4 | Dead air before regenerating the token, over and above the holder's retry budget |
+| `BEEBUS_ROTATIONS_RECLAIM` | 4 | Dead air before regenerating the token, over and above one wait for a pass |
 | `BEEBUS_ROTATIONS_REJOIN` | 30 | Grace for a ring healing itself |
 | `BEEBUS_ROTATIONS_OPERATION` | 16 | Round trip for a request |
 | `BEEBUS_ROTATIONS_RETRY` | 1 | Backoff between attempts |

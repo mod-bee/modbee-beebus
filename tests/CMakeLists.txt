@@ -46,6 +46,7 @@ set(BEEBUS_TEST_NAMES
     tunnel_over_radio_clean
     lost_token_regenerated
     lost_token_regenerated_over_radio
+    window_counts_spread_once
 )
 foreach(name IN LISTS BEEBUS_TEST_NAMES)
     add_test(NAME ${name} COMMAND beebus_tests ${name})

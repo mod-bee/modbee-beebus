@@ -1,7 +1,7 @@
 cmake_minimum_required(VERSION 3.14)
 
 project(BeeBus
-    VERSION 0.2.1
+    VERSION 0.2.2
     DESCRIPTION "Peer-to-peer token-passing protocol for serial and UDP links"
     LANGUAGES CXX)
 

@@ -91,3 +91,27 @@ BB_TEST(lost_token_regenerated_over_radio) {
     radio.jitterUs = 200000;
     loseToken(9600, &radio, 120000);
 }
+
+// A window of several rotations counts the spread once for the whole span:
+// sixteen rotations of 1000 ms that vary by 100 ms are 16 s plus 4 × 100 ms
+// × 4, not sixteen times 1400 ms. Floor and ceiling hold per rotation.
+BB_TEST(window_counts_spread_once) {
+    BeeBusEstimator rotation;
+    rotation.addSample(1000);   // srtt 1000, rttvar 500
+    for (int i = 0; i < 40; i++) rotation.addSample(i % 2 ? 1100 : 900);
+    const bb_time_t mean = rotation.smoothed(), spread = rotation.variation();
+    CHECK(mean >= 950 && mean <= 1050);
+    CHECK(spread > 0 && spread <= 200);
+
+    CHECK_EQ(rotation.timeoutOver(1, 0), rotation.timeout(0));
+    CHECK_EQ(rotation.timeoutOver(16, 0), mean * 16 + 4 * spread * 4);
+    CHECK(rotation.timeoutOver(16, 0) < 16 * rotation.timeout(0));
+    CHECK_EQ(rotation.timeoutOver(0, 0), (bb_time_t)0);
+    CHECK_EQ(rotation.timeoutOver(16, 5000), (bb_time_t)(16 * 5000));
+    CHECK_EQ(rotation.timeoutOver(4, BEEBUS_TIMING_CEILING_MS * 2), (bb_time_t)(4 * BEEBUS_TIMING_CEILING_MS));
+
+    CHECK_EQ(bb_isqrt64(0), (uint64_t)0);
+    CHECK_EQ(bb_isqrt64(15), (uint64_t)3);
+    CHECK_EQ(bb_isqrt64(16), (uint64_t)4);
+    CHECK_EQ(bb_isqrt64(UINT64_MAX), (uint64_t)0xFFFFFFFFu);
+}

@@ -668,8 +668,12 @@ void BeeBusProtocol::noteTokenAcquired() {
         if (_observedSampleValid) {
             bb_time_t observed = sample;
             if (_rotationTiming.isReady()) {
-                const bb_time_t bound =
-                    _rotationTiming.smoothed() * BEEBUS_OBSERVED_ROTATION_BOUND;
+                // Never below the ring as it is now made up: a clean rotation
+                // measured while it was smaller would otherwise clamp every
+                // rotation of the grown ring down to the small one's.
+                bb_time_t bound = _rotationTiming.smoothed() * BEEBUS_OBSERVED_ROTATION_BOUND;
+                const bb_time_t built = hopDerivedRotation();
+                if (built > bound) bound = built;
                 if (observed > bound) observed = bound;
             }
             _observedRotation.addSample(observed);
@@ -774,6 +778,52 @@ bb_time_t BeeBusProtocol::hopDerivedRotation() const {
     return total;
 }
 
+bb_time_t BeeBusProtocol::hopSpan(uint8_t rotations) const {
+    // The same rotations built up from the hops of the members the ring has
+    // now. The rotation estimates trail the ring: one measured while it was a
+    // node or two describes a ring that has since grown, and a window drawn
+    // from it alone removes members of the bigger ring that are merely being
+    // waited for. Hops are known per peer the moment a newcomer is heard, so
+    // this follows the ring as it changes.
+    //
+    // Means add up over every hop of every rotation. Their spreads are counted
+    // once, for the whole span: k rotations of n hops vary by the square root
+    // of the sum of their variances, not by the sum of their margins.
+    if (!_observedHop.hasSample() || rotations == 0) {
+        return 0;
+    }
+
+    const uint64_t members = _ringMemberCount > 2 ? _ringMemberCount : 2;
+    uint64_t mean = 0, variance = 0, timed = 0;
+    for (uint8_t i = 0; i < _ringMemberCount; i++) {
+        const BeeBusEstimator* hop = _hopTiming.find(_ringMembers[i]);
+        if (hop == nullptr || !hop->hasSample()) continue;
+        const uint64_t spread = hop->variation();
+        mean += hop->smoothed();
+        variance += spread * spread;
+        timed++;
+    }
+
+    // Nothing timed per peer yet: the pooled hop for every member.
+    if (timed == 0) {
+        const uint64_t spread = _observedHop.variation();
+        mean = _observedHop.smoothed() * members;
+        variance = spread * spread * members;
+    } else if (timed < members) {
+        // A member not yet timed, this node always among them, stands in at
+        // the average of those that are.
+        mean += mean / timed * (members - timed);
+        variance += variance / timed * (members - timed);
+    }
+
+    uint64_t value = mean * rotations + 4 * bb_isqrt64(variance * rotations);
+    const uint64_t floor = (uint64_t)timingFloor() * rotations;
+    const uint64_t ceiling = (uint64_t)BEEBUS_TIMING_CEILING_MS * rotations;
+    if (value < floor) value = floor;
+    if (value > ceiling) value = ceiling;
+    return (bb_time_t)value;
+}
+
 bb_time_t BeeBusProtocol::ringTimeout(uint8_t rotations, bb_time_t configured,
                                       uint8_t reference) const {
     if (configured != BEEBUS_AUTO) {
@@ -783,13 +833,16 @@ bb_time_t BeeBusProtocol::ringTimeout(uint8_t rotations, bb_time_t configured,
     // The longer of the two, never the shorter. An allowance built on the clean
     // estimate alone expires while a ring is closing over a lost node,
     // discarding operations that were about to succeed.
-    const bb_time_t clean = _rotationTiming.isReady() ? _rotationTiming.timeout(timingFloor()) : 0;
-    const bb_time_t observed = _observedRotation.hasSample() ? _observedRotation.timeout(timingFloor()) : 0;
+    // Over as many rotations as are asked for at once, the spread counted for
+    // the whole span rather than once per rotation (timeoutOver), and never
+    // shorter than the ring as it is now made up (hopSpan).
+    const bb_time_t clean = _rotationTiming.isReady() ? _rotationTiming.timeoutOver(rotations, timingFloor()) : 0;
+    const bb_time_t observed = _observedRotation.hasSample() ? _observedRotation.timeoutOver(rotations, timingFloor()) : 0;
 
-    bb_time_t rotation = clean > observed ? clean : observed;
-    if (rotation == 0) rotation = presumedRotation();
-
-    return (bb_time_t)rotations * rotation;
+    bb_time_t span = clean > observed ? clean : observed;
+    if (span == 0) return (bb_time_t)rotations * presumedRotation();
+    const bb_time_t hops = hopSpan(rotations);
+    return hops > span ? hops : span;
 }
 
 bb_time_t BeeBusProtocol::livenessTimeout(uint8_t rotations, bb_time_t configured,
@@ -802,7 +855,9 @@ bb_time_t BeeBusProtocol::livenessTimeout(uint8_t rotations, bb_time_t configure
     // healthy node dead costs more than noticing a dead one late, and an early
     // estimate errs long.
     if (_observedRotation.hasSample()) {
-        return (bb_time_t)rotations * _observedRotation.timeout(timingFloor());
+        const bb_time_t observed = _observedRotation.timeoutOver(rotations, timingFloor());
+        const bb_time_t hops = hopSpan(rotations);
+        return hops > observed ? hops : observed;
     }
 
     // Nothing measured, so the presumed rotation stands in. No further margin

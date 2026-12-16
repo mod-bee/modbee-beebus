@@ -1,5 +1,28 @@
 # Changelog
 
+## 0.2.2
+
+Windows of several rotations. On the wire as 0.2.0 and 0.2.1; they mix on a
+segment.
+
+### Changed
+
+- **A window of *k* rotations counts the spread once**: `k × mean + 4 × spread
+  × √k` (`BeeBusEstimator::timeoutOver`), not *k* times a one-rotation timeout,
+  which allowed for every rotation being at its worst at once. Over the radio
+  tests a dead peer is noticed 13–18% sooner on average and the longest wait
+  falls from 594 s to 418 s; a lost token is made again after 25 s instead of
+  37 s.
+- **Never shorter than the ring as it is now made up**: such a window is at
+  least every current member's hop added up, spreads combined the same way.
+
+### Fixed
+
+- A clean rotation measured while the ring was small clamped every observed
+  rotation of the ring it grew into, so liveness windows stayed those of a
+  ring of one or two. Over a five-node mesh, members were removed while the
+  ring formed. The clamp is now never below the hops of the current members.
+
 ## 0.2.1
 
 Slow and high-latency links: radio modems, meshes, 1200 baud. On the wire as
