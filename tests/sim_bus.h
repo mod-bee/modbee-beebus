@@ -160,9 +160,14 @@ public:
     }
     bool muted() const { return _muted; }
 
+    // A receiver that hears nothing while its transmitter keeps working: a
+    // radio modem whose receive side has stalled. Set from the medium's
+    // onTransmit, it applies to that transmission alone on a wire.
+    void setDeaf(bool deaf) { _deaf = deaf; }
+
     // In time order, since two colliding transmissions interleave.
     void deliver(uint64_t atNs, uint8_t byte) {
-        if (_muted) return;
+        if (_muted || _deaf) return;
         if (_rx.empty() || _rx.back().atNs <= atNs) {
             _rx.push_back(Arrival{atNs, byte});
             return;
@@ -196,6 +201,7 @@ private:
     std::deque<Arrival> _rx;
     bool _attached = false;
     bool _muted = false;
+    bool _deaf = false;
 };
 
 // A set of nodes on one medium, and the loop that runs them.
