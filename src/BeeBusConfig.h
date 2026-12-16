@@ -171,9 +171,9 @@ struct BeeBusConfig {
     // and both flags counted), BEEBUS_FRAME_MIN_WIRE_BYTES..BEEBUS_MAX_TX_BUFFER
     // (AUTO: the build's BEEBUS_MAX_TX_BUFFER, 1024). Below that, frames grow
     // and shrink by themselves with what the link is seen to carry; this is
-    // the ceiling, and nothing passes it. Set it to a radio modem's buffer: a
-    // transparent modem loses a longer write (Ebyte's E52: 200 bytes), which
-    // nothing on the bus can measure. An operation that does not fit even
+    // the ceiling, and nothing passes it. Set it to the largest write the link
+    // carries whole, where a longer one is lost whole, which nothing on the
+    // bus can measure. An operation that does not fit even
     // alone in a frame this size is given up with BeeBusResult::TooLarge.
     uint16_t maxFrameBytes = BEEBUS_AUTO;
 

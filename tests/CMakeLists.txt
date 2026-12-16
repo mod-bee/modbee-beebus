@@ -45,7 +45,7 @@ set(BEEBUS_TEST_NAMES
     tunnel_over_radio_1200
     tunnel_over_mesh
     tunnel_over_radio_clean
-    tunnel_over_e52
+    tunnel_over_packet_limit
     lost_token_regenerated
     lost_token_regenerated_over_radio
     window_counts_spread_once

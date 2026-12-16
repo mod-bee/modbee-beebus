@@ -169,9 +169,9 @@ BB_TEST(passed_over_member_rejoins) {
     passedOver(115200, nullptr, 5000);
 }
 
-// The same behind Ebyte's E52 LoRa mesh modem as measured on the bench
-// (test_tunnel.cpp, tunnel_over_e52): 115200 to the modem, 62.5 kbps on the
-// air, 100 ms a hop with 100 ms of jitter, packets of 200 bytes.
+// The same over the slow link of test_tunnel.cpp's tunnel_over_packet_limit:
+// 115200 to the link, 62.5 kbit/s between its ends, 100 ms a hop with 100 ms
+// of jitter, a 200-byte write limit.
 BB_TEST(passed_over_member_rejoins_over_radio) {
     sim::SimRadio radio;
     radio.airBitsPerSecond = 62500;

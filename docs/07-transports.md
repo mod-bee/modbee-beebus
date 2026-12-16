@@ -231,9 +231,9 @@ handling anywhere in the core.
 
 ## Radio links
 
-There is no radio transport class, and there does not need to be one. Modules
-like the Ebyte E52 series present a serial interface, so `BeeBusStreamTransport`
-or `BeeBusHostSerialTransport` is the transport — the radio is simply a slow,
+There is no radio transport class, and there does not need to be one. A radio
+module with a serial interface is driven through `BeeBusStreamTransport` or
+`BeeBusHostSerialTransport` like any other line: to BeeBus it is simply a slow,
 lossy wire.
 
 That is the whole point of measuring timing rather than configuring it. A node
@@ -253,7 +253,7 @@ What you should do differently on radio:
 
 - **Loose deadbands and long intervals.** Every byte is expensive.
 - **`maxFrameBytes` at the modem's buffer**, if it buffers less than a frame
-  (1024 bytes): 200 for Ebyte's E52. It counts bytes on the wire, escapes
+  (1024 bytes). It counts bytes on the wire, escapes
   included, and nothing longer is sent. A modem that loses a long frame cannot
   be measured. See [10 - Configuration](10-configuration.md#maxframebytes).
 - **Fetch topic lists without names**, or not at all. Bind by ID and skip the

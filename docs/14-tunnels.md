@@ -181,7 +181,7 @@ CC CC 7E
 That is 1 + 3 + 2 × 513 + 2 = 1032 bytes before escaping, and since a frame is
 at most 1024 the second segment is in fact a little shorter: the builder takes
 what fits, on the wire as well once escaped, where `maxFrameBytes` is lower
-(200 behind an E52 radio modem).
+(200 on a link that loses longer writes).
 
 ## How segments are sent
 

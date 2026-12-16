@@ -77,8 +77,8 @@ struct SimRadio {
     uint32_t overheadUs = 10000; // preamble, sync, header: air time a packet costs beyond its bytes
     uint32_t backoffUs = 20000;  // random wait for a free channel
     // The most one write to the modem may hold (0: any). A modem with a packet
-    // buffer (Ebyte's E52: 200 bytes) loses a longer write whole: it arrives
-    // nowhere, and nothing on the bus can tell why.
+    // buffer loses a longer write whole: it arrives nowhere, and nothing on the
+    // bus can tell why.
     uint16_t writeMaxBytes = 0;
 };
 

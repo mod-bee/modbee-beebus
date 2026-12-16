@@ -188,7 +188,7 @@ are single bytes.
 ### `maxFrameBytes`
 
 ```cpp
-config.maxFrameBytes = 200;   // Ebyte's E52 LoRa mesh modem: a 200-byte packet
+config.maxFrameBytes = 200;   // a link that loses writes longer than 200 bytes
 ```
 
 The largest frame this node sends, in bytes **on the wire**: escapes, the CRC
@@ -208,10 +208,6 @@ section larger than the frames carried so far goes alone up to this size, and an
 operation that would not fit even alone is given up with `TooLarge` (and
 `onError` says so) rather than sent to be lost. An answer that large is dropped,
 and its asker hears nothing, as from a node that could not answer.
-
-| Modem | `maxFrameBytes` |
-|---|---|
-| Ebyte E52 (LoRa mesh), firmware 7460-0-13 | 200: a longer write is lost or scrambled |
 
 ### `maxPendingOps` and `maxPendingResponses`
 

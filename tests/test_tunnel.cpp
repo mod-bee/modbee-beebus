@@ -536,7 +536,7 @@ void runOverRadio(const RadioLink& link) {
 
 } // namespace
 
-// A LoRa-class link: 9600 to the modem, 1200 on the air, 300 ms between modems
+// A slow link: 9600 to the modem, 1200 on the air, 300 ms between modems
 // with 200 ms of jitter, 5% lost, a ring of three.
 BB_TEST(tunnel_over_radio) {
     runOverRadio({"radio", 9600, 1200, 300000, 200000, 0.05, 3});
@@ -554,16 +554,15 @@ BB_TEST(tunnel_over_mesh) {
     runOverRadio({"mesh", 9600, 1200, 1000000, 800000, 0.05, 5});
 }
 
-// Ebyte's E52 LoRa mesh modem as measured on the bench: 115200 to the modem,
-// 62.5 kbit/s on the air, about 150 ms from a write to the far modem's output
-// in steps of its 50 ms tick, and a 200-byte packet buffer that loses a longer
-// write whole. maxFrameBytes is set to the buffer, as the IDE does for the HAT.
-BB_TEST(tunnel_over_e52) {
-    RadioLink e52{"E52", 115200, 62500, 100000, 100000, 0.02, 3};
-    e52.writeMax = 200;
-    e52.overheadUs = 30000;
-    e52.backoffUs = 20000;
-    runOverRadio(e52);
+// A link with a write limit: 115200 to the link, 62.5 kbit/s between its ends,
+// about 150 ms from a write to the far end's output, and a 200-byte limit past
+// which a write is lost whole. maxFrameBytes is set to the limit.
+BB_TEST(tunnel_over_packet_limit) {
+    RadioLink limited{"packet limit", 115200, 62500, 100000, 100000, 0.02, 3};
+    limited.writeMax = 200;
+    limited.overheadUs = 30000;
+    limited.backoffUs = 20000;
+    runOverRadio(limited);
 }
 
 // The same radio with nothing lost: what queueing alone costs.
