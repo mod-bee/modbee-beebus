@@ -435,13 +435,16 @@ arrived. Three bytes when nothing is missing.
 ### SESSION (0x0D)
 
 ```
-┌──────┬───────────┐
-│ 0x0D │ session16 │
-└──────┴───────────┘
+┌──────┬───────────┬───────────────┐
+│ 0x0D │ session16 │ zeros (61)    │
+└──────┴───────────┴───────────────┘
 ```
 
 Broadcast (`DEST` 255) on a node's first three token turns after it starts or
-drops its view of the ring.
+drops its view of the ring. Padded with zeros to 64 bytes, which a reader
+skips: the frames carrying it are then longer than a token by more than a
+control frame, and every node hearing them can fit what a byte costs the link
+before any data depends on that cost.
 
 ### Per-topic flags
 

@@ -408,25 +408,17 @@ Note that `crcErrors` also rises legitimately during joining: two nodes
 answering one solicitation destroy each other's frames, and that collision is
 exactly how BeeBus discovers the gap is occupied.
 
-## The announcement byte
+## Asking to join
 
-One byte carries no frame and needs none. A node waiting to be invited sends
-`0x55` alone into the gap that follows a frame, and members that hear it invite
-their own gap on the next turn instead of waiting for the periodic sweep.
+A node waiting to join a ring sends a join request (above: `NEXT` 0 and
+`MEMBER_JOINED` naming itself) into the gap after the pass that goes over its
+address. Every member that hears it takes the node in, and the member that
+made the pass hands it the token on its next turn.
 
-It is read as a body one byte long, delimited by the closing flag of the frame
-it follows and the opening flag of the next — too short to be a frame, and so
-unambiguous where it sits. A frame would not fit: the interframe gap guarantees
-room for two byte times and a control frame needs a dozen, so a joiner that sent
-one would be transmitted over before it finished.
+The gap is wide enough by construction: no node starts a frame until the line
+has been quiet for a whole gap, so the request needs only its first byte to
+land inside one, and the successor then waits for the rest. A request that is
+lost is made again a rotation later, when the pass over the node's address
+comes round again.
 
-It admits nobody and carries no address. All it says is that somebody is
-waiting, which is why it needs neither. A byte the line invents costs one
-invitation that finds nothing.
-
-On a store-and-forward radio it does not arrive: the module buffers bytes and
-hands them over whenever it packetises, long after the gap they were aimed at.
-Nothing special is done about that. Members only slow their invitations down
-once an announcement has actually been heard, so on such a link they never do,
-and the sweep stays at every rotation.
-</content>
+The same frame answers a lone node's invitation.

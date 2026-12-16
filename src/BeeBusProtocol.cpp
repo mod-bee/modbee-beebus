@@ -50,12 +50,10 @@ BeeBusProtocol::BeeBusProtocol()
       _solicitDecision(0),
       _solicitRound(0),
       _solicitSpread(1),
-      _announceHeard(false),
       _solicitPending(false),
       _corruptionSinceSolicit(false),
       _announceAttempts(0),
       _announceSkip(0),
-      _announceIdleFrames(0),
       _solicitWindowEnds(0),
       _solicitWindowOpen(false),
       _ownWindowEnds(0),
@@ -778,11 +776,15 @@ void BeeBusProtocol::loop() {
                 // exists to find an unknown link and has nothing left to say
                 // once that link is timed. Without one it only decays, since it
                 // is what let this pass through and the optimistic guess would
-                // time the next one out again.
+                // time the next one out again. And only after a pass that went
+                // through first time: one that needed a retry says the floor
+                // was still short, and is never timed (Karn), so decaying it
+                // then had a link that needs longer than the guess retried on
+                // every pass and never measured.
                 if (measured && _passFloorNode == _pendingSuccessor) {
                     _passFloor = 0;
                     _passFloorNode = 0;
-                } else {
+                } else if (!_passRetried) {
                     _passFloor -= _passFloor / 4;
                 }
                 _passCarriedSolicit = false;
@@ -985,7 +987,6 @@ void BeeBusProtocol::transitionToState(BeeBusState newState) {
         case BeeBusState::Joining:
             _solicitedUs = false;
             _announceAttempts = 0;
-            _announceIdleFrames = 0;
 
             // Backed off before the first announcement, not only between
             // retries. Nodes powered up together reach this state on the same

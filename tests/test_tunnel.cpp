@@ -569,3 +569,13 @@ BB_TEST(tunnel_over_packet_limit) {
 BB_TEST(tunnel_over_radio_clean) {
     runOverRadio({"radio, no loss", 9600, 1200, 300000, 200000, 0.0, 3});
 }
+
+// The same link at its slowest rate between its ends, 7 kbit/s, as one set for
+// range would run: a full frame is most of a quarter of a second in transit.
+BB_TEST(tunnel_over_packet_limit_slow) {
+    RadioLink limited{"packet limit, slow", 115200, 7000, 100000, 100000, 0.02, 3};
+    limited.writeMax = 200;
+    limited.overheadUs = 60000;
+    limited.backoffUs = 20000;
+    runOverRadio(limited);
+}

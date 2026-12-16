@@ -1,5 +1,57 @@
 # Changelog
 
+## 0.1.5
+
+**Breaking on the wire: every node on a segment must run 0.1.5.** The
+announcement byte is gone and the `SESSION` section is longer.
+
+### Changed
+
+- **Joining a running ring is by request.** A node that wants in sends a join
+  request with its ID in the gap after the pass that goes over its address;
+  every member that hears it takes it in, and the member below it hands it the
+  token on its next turn. A ring of two or more no longer invites: no
+  `SOLICIT`, no response window, no pause in the rotation. Only a node alone on
+  the bus still invites. Before, the member owning a gap invited it on every
+  rotation wherever the announcement byte could not be heard, and held the ring
+  silent for the window each time: about a second in every rotation on a slow
+  link. A node arriving at a ring is in after two to four rotations.
+- The `SESSION` section is padded with zeros to 64 bytes. A node's first frames
+  in a ring then differ from tokens in length by more than a control frame, so
+  every node can measure what a byte costs the link before data depends on it.
+- Every liveness window allows one full-length frame on top of its rotations:
+  on a fast ring sixteen rotations came to less than one frame, and a member
+  was removed while its frame was still arriving.
+- Token sharing is off unless `tokenShareMax` is set above 1. On a link with
+  delay a node times its own pass as a round trip and other hops differently,
+  and the ratio between them skipped members of rings whose hops all cost the
+  same.
+
+### Removed
+
+- The announcement byte (`0x55`), `BeeBusConfig::announceAttempts` and
+  `announceRearmFrames`.
+
+### Fixed
+
+- The timing estimator kept whole milliseconds and moved an eighth of the way
+  to each sample, so an estimate under 8 ms never came down and none rose by
+  less than 4 ms. It now keeps sixteenths. A wired ring was timed at its first
+  few hops for good.
+- The rotation built from hops counted a peer timed once, so a peer just back
+  in the ring stood in for every member at whatever its first hop measured, and
+  capped every pass at a few milliseconds.
+- A pass needing a retry let the backoff decay, so a link slower than the
+  first guess was retried on every pass and never timed. The backoff now decays
+  only after a pass that went through first time.
+- The pass allowance includes the answer's own transit time where the link
+  holds a frame back until all of it has arrived.
+
+### Added
+
+- Tests: a node joining a running ring with no solicitation on the bus (wire and
+  slow link); the packet-limited link at 7 kbit/s.
+
 ## 0.1.4
 
 **Breaking on the wire: every node on a segment must run 0.1.4.** Frames are

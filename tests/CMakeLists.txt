@@ -46,11 +46,14 @@ set(BEEBUS_TEST_NAMES
     tunnel_over_mesh
     tunnel_over_radio_clean
     tunnel_over_packet_limit
+    tunnel_over_packet_limit_slow
     lost_token_regenerated
     lost_token_regenerated_over_radio
     window_counts_spread_once
     passed_over_member_rejoins
     passed_over_member_rejoins_over_radio
+    late_node_joins_without_solicitation
+    late_node_joins_without_solicitation_over_radio
 )
 foreach(name IN LISTS BEEBUS_TEST_NAMES)
     add_test(NAME ${name} COMMAND beebus_tests ${name})
