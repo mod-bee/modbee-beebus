@@ -188,21 +188,30 @@ are single bytes.
 ### `maxFrameBytes`
 
 ```cpp
-config.maxFrameBytes = 240;   // a radio modem that buffers 240 bytes
+config.maxFrameBytes = 200;   // Ebyte's E52 LoRa mesh modem: a 200-byte packet
 ```
 
-The largest frame this node builds, in bytes before escaping: 128
-(`BEEBUS_FRAME_START_BYTES`) up to `BEEBUS_MAX_TX_BUFFER` (1024). `BEEBUS_AUTO`
-is the build's buffer size.
+The largest frame this node sends, in bytes **on the wire**: escapes, the CRC
+and both flags counted, which is what a modem counts when it is handed them.
+32 (`BEEBUS_FRAME_MIN_WIRE_BYTES`, a control frame with every byte escaped) up
+to `BEEBUS_MAX_TX_BUFFER` (1024). `BEEBUS_AUTO` is the build's buffer size.
 
 It is a ceiling, not the size frames are. A node starts at 128 bytes and doubles
 each time a pass after a frame that filled at least half of that is taken first
 time by its successor, once it has measured what a byte costs on the link; a
 pass after a longer frame that has to be retried halves it again. That finds by
 itself what a radio modem whose air is slower than its serial side can carry.
-What it cannot find is a modem that silently drops the end of a frame longer
-than its buffer: set this under the buffer for one of those. A single section
-larger than the setting still goes, alone in its frame.
+What it cannot find is a modem that loses a frame longer than its buffer, whole
+or its end: set this to the buffer for one of those. Nothing longer goes on the
+line, whatever is queued: tunnel data is cut to what fits once escaped, a
+section larger than the frames carried so far goes alone up to this size, and an
+operation that would not fit even alone is given up with `TooLarge` (and
+`onError` says so) rather than sent to be lost. An answer that large is dropped,
+and its asker hears nothing, as from a node that could not answer.
+
+| Modem | `maxFrameBytes` |
+|---|---|
+| Ebyte E52 (LoRa mesh), firmware 7460-0-13 | 200: a longer write is lost or scrambled |
 
 ### `maxPendingOps` and `maxPendingResponses`
 
@@ -519,7 +528,7 @@ BeeBusConfig config;
 config.enableFailSafe      = true;
 config.initialListenPeriod = 10000; // Joining takes longer out here
 config.maxRetries          = 4;
-config.maxFrameBytes       = 240;   // Only if the modem buffers less than a frame
+config.maxFrameBytes       = 200;   // Only if the modem buffers less than a frame
 ```
 
 The timing needs nothing, and nor does the frame size below the modem's buffer:

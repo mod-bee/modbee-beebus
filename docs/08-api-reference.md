@@ -1151,7 +1151,7 @@ air is slower than its serial side it is more, learnt from how hop times grow
 with frame length. `getFrameLimit()` is the largest frame this node builds now:
 it starts at `BEEBUS_FRAME_START_BYTES` (128) and doubles as passes after full
 frames are taken first time, once the byte cost has been measured, up to
-`BeeBusConfig::maxFrameBytes`; a retried pass halves it.
+`BeeBusConfig::maxFrameBytes`, counted on the wire; a retried pass halves it.
 
 Every node times every hop it hears, not only its own, so these figures agree
 across the ring rather than describing one node's corner of it. Walking
@@ -1210,6 +1210,7 @@ enum class BeeBusResult : uint8_t {
     NotInitialised, InvalidArgument, UnknownNode, DuplicateNodeID, NotMapped,
     Duplicate, QueueFull, Timeout, NodeLost, Superseded, Cancelled, Refused,
     TypeMismatch, NotSubscribed, BufferFull,
+    TooLarge,
 };
 
 inline bool bb_accepted(BeeBusResult r);      // Queued or Immediate
@@ -1235,6 +1236,7 @@ inline const char* bb_resultName(BeeBusResult r);
 | `TypeMismatch` | The value's type differs from the binding at the other end |
 | `NotSubscribed` | No subscription to act on |
 | `BufferFull` | A store-and-forward ring overwrote its oldest sample |
+| `TooLarge` | Larger than the largest frame the link carries (`maxFrameBytes`); never sent |
 
 The usual check:
 

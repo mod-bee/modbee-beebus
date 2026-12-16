@@ -252,9 +252,10 @@ small frames that grow only as fast as the link proves it carries them
 What you should do differently on radio:
 
 - **Loose deadbands and long intervals.** Every byte is expensive.
-- **`maxFrameBytes` under the modem's buffer**, if it buffers less than a
-  frame (1024 bytes). A modem that drops the end of a long frame cannot be
-  measured. See [10 - Configuration](10-configuration.md#maxframebytes).
+- **`maxFrameBytes` at the modem's buffer**, if it buffers less than a frame
+  (1024 bytes): 200 for Ebyte's E52. It counts bytes on the wire, escapes
+  included, and nothing longer is sent. A modem that loses a long frame cannot
+  be measured. See [10 - Configuration](10-configuration.md#maxframebytes).
 - **Fetch topic lists without names**, or not at all. Bind by ID and skip the
   commissioning traffic.
 - **Keep topic IDs under 128** so they encode in one byte.

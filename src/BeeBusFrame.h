@@ -25,6 +25,16 @@ public:
     // A header-only frame, built and finished in one call.
     static uint16_t buildControlFrame(uint8_t* buffer, uint16_t bufLen, const BeeBusHeader& header);
 
+    // What `length` bytes of a frame cost on the wire: one each, two for a
+    // byte that has to be escaped (a flag or an escape).
+    static uint16_t wireCost(const uint8_t* bytes, uint16_t length) {
+        uint16_t cost = length;
+        for (uint16_t i = 0; i < length; i++) {
+            if (bytes[i] == BEEBUS_FLAG || bytes[i] == BEEBUS_ESC) cost++;
+        }
+        return cost;
+    }
+
     // --- Parsing ---
     static bool parseHeader(const uint8_t* buffer, uint16_t bufLen, BeeBusHeader& header);
     // Walks the sections after the header, one per call. Start with pos = 0.

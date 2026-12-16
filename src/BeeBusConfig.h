@@ -167,14 +167,14 @@ struct BeeBusConfig {
     uint8_t  rotationsTunnelResend = BEEBUS_AUTO;
     uint8_t  tunnelRetries         = BEEBUS_AUTO;
 
-    // The largest frame this node builds, in bytes before escaping,
-    // BEEBUS_FRAME_START_BYTES..BEEBUS_MAX_TX_BUFFER (AUTO: the build's
-    // BEEBUS_MAX_TX_BUFFER, 1024). Below that, frames grow and shrink by
-    // themselves with what the link is seen to carry; this is the ceiling.
-    // Set it under a radio modem's buffer: a transparent modem that buffers
-    // 512 bytes loses the end of a longer frame, which nothing on the bus can
-    // measure. A single section larger than this still goes, alone in its
-    // frame.
+    // The largest frame this node sends, in bytes on the wire (escapes, CRC
+    // and both flags counted), BEEBUS_FRAME_MIN_WIRE_BYTES..BEEBUS_MAX_TX_BUFFER
+    // (AUTO: the build's BEEBUS_MAX_TX_BUFFER, 1024). Below that, frames grow
+    // and shrink by themselves with what the link is seen to carry; this is
+    // the ceiling, and nothing passes it. Set it to a radio modem's buffer: a
+    // transparent modem loses a longer write (Ebyte's E52: 200 bytes), which
+    // nothing on the bus can measure. An operation that does not fit even
+    // alone in a frame this size is given up with BeeBusResult::TooLarge.
     uint16_t maxFrameBytes = BEEBUS_AUTO;
 
     // How many operations and how many responses this node can have queued,

@@ -225,6 +225,41 @@ BB_TEST(ring_registers_and_topics) {
     NOTE("rotation %u ms with three nodes at 115200", (unsigned)a.getRotationTime());
 }
 
+// An operation larger than the largest frame the link carries can never go:
+// it is given up with TooLarge, said through onError, and nothing too long goes
+// on the line (a modem with a packet limit would lose it whole, and every
+// retry after it).
+static int g_tooLargeErrors = 0;
+BB_TEST(operation_larger_than_link_given_up) {
+    SimNetwork net(115200);
+    BeeBusConfig small;
+    small.maxFrameBytes = 64;
+    BeeBusAPI& a = net.add(1, small);
+    BeeBusAPI& b = net.add(5, small);
+    REQUIRE(net.formRing());
+    size_t longest = 0;
+    net.medium.onTransmit = [&](const sim::SimTransport*, const uint8_t*, size_t len) {
+        if (len > longest) longest = len;
+    };
+    g_tooLargeErrors = 0;
+    a.onError([](BeeBusError error, const char*) {
+        if (error == BeeBusError::BufferOverflow) g_tooLargeErrors++;
+    });
+
+    int16_t regs[40] = {};
+    for (uint16_t i = 0; i < 40; i++) CHECK(b.addHreg(i, &regs[i]));
+    int16_t values[40];
+    for (int i = 0; i < 40; i++) values[i] = (int16_t)(100 + i);
+    CHECK(bb_accepted(a.writeHreg(5, 0, values)));       // 80 bytes of values: over 64
+    int16_t one = 7;
+    CHECK(bb_accepted(a.writeHreg(5, 0, one)));           // small: goes
+    CHECK(net.runUntil([&]() { return regs[0] == 7 && a.getPendingOpCount() == 0; }, 5000));
+    CHECK_EQ(g_tooLargeErrors, 1);
+    CHECK_EQ(regs[1], 0);                                  // the large write never arrived
+    CHECK(longest <= 64);
+    NOTE("the longest frame on the line %zu B", longest);
+}
+
 // A member that dies just after the ring formed, before the ring has timed
 // it or measured many rotations, is let go within the membership window, and
 // the others carry on. The first turn after joining used to be timed from

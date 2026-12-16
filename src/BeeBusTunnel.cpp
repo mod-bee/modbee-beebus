@@ -1,5 +1,6 @@
 #include "BeeBusGlobal.h"
 #include "BeeBusNoExcept.h"
+#include "BeeBusFrame.h"
 
 // Tunnels: a byte stream with TCP's bones, sized for a token ring.
 //
@@ -412,9 +413,23 @@ void BeeBusTunnels::end(Channel& c, BeeBusTunnelState state) {
 
 // --- Building ---
 
-bool BeeBusTunnels::emit(uint8_t* buffer, uint16_t& pos, uint16_t limit, Channel& c, uint8_t kind,
-                         uint16_t seq, uint16_t dataOffset, uint16_t dataLength,
-                         const uint8_t* extra, uint16_t extraLength) {
+uint16_t BeeBusTunnels::fitWire(const Channel& c, uint16_t offset, uint16_t n, uint16_t room) const {
+    if (_bufferBytes == 0) return 0;
+    uint16_t from = (uint16_t)((c.txHead + offset) % _bufferBytes);
+    uint16_t cost = 0;
+    for (uint16_t i = 0; i < n; i++) {
+        const uint8_t b = c.tx[from];
+        const uint16_t one = (b == BEEBUS_FLAG || b == BEEBUS_ESC) ? 2 : 1;
+        if ((uint32_t)cost + one > room) return i;
+        cost = (uint16_t)(cost + one);
+        from = (uint16_t)(from + 1 == _bufferBytes ? 0 : from + 1);
+    }
+    return n;
+}
+
+bool BeeBusTunnels::emit(uint8_t* buffer, uint16_t& pos, uint16_t limit, uint16_t& wireRoom,
+                         Channel& c, uint8_t kind, uint16_t seq, uint16_t dataOffset,
+                         uint16_t dataLength, const uint8_t* extra, uint16_t extraLength) {
     const uint16_t sectionLength =
         (uint16_t)(1 + BEEBUS_TUNNEL_HDR_BYTES + dataLength + extraLength);
     if (sectionLength > BEEBUS_SECTION_MAX_LEN || (uint32_t)pos + 2u + sectionLength > limit) {
@@ -449,6 +464,9 @@ bool BeeBusTunnels::emit(uint8_t* buffer, uint16_t& pos, uint16_t limit, Channel
         memcpy(&buffer[at], extra, extraLength);
         at = (uint16_t)(at + extraLength);
     }
+    const uint16_t cost = BeeBusFrame::wireCost(&buffer[pos], (uint16_t)(at - pos));
+    if (cost > wireRoom) return false;   // Written past pos, but not taken
+    wireRoom = (uint16_t)(wireRoom - cost);
     pos = at;
 
     // Every section carries the acknowledgement, so whatever was owed has gone.
@@ -457,7 +475,8 @@ bool BeeBusTunnels::emit(uint8_t* buffer, uint16_t& pos, uint16_t limit, Channel
     return true;
 }
 
-uint16_t BeeBusTunnels::appendSections(uint8_t* buffer, uint16_t& pos, uint16_t limit, bool quiet) {
+uint16_t BeeBusTunnels::appendSections(uint8_t* buffer, uint16_t& pos, uint16_t limit,
+                                       uint16_t& wireRoom, bool quiet) {
     uint16_t appended = 0;
 
     // Answers for tunnels that are not ours first: they are small, and each is
@@ -478,6 +497,9 @@ uint16_t BeeBusTunnels::appendSections(uint8_t* buffer, uint16_t& pos, uint16_t 
         bb_packBE16(&buffer[at + 4], 0);
         at = (uint16_t)(at + 6);
         if ((r.kind & BEEBUS_TUN_KIND_MASK) == BEEBUS_TUN_REFUSE) buffer[at++] = r.reason;
+        const uint16_t cost = BeeBusFrame::wireCost(&buffer[pos], (uint16_t)(at - pos));
+        if (cost > wireRoom) return appended;
+        wireRoom = (uint16_t)(wireRoom - cost);
         pos = at;
         appended++;
         for (uint8_t i = 1; i < _replyCount; i++) _replies[i - 1] = _replies[i];
@@ -500,7 +522,7 @@ uint16_t BeeBusTunnels::appendSections(uint8_t* buffer, uint16_t& pos, uint16_t 
             if (c.opener) extra[extraLength++] = c.purpose;
             bb_packBE16(&extra[extraLength], _protocol.session());
             extraLength = (uint16_t)(extraLength + 2);
-            if (!emit(buffer, pos, limit, c, kind, c.isn, 0, 0, extra, extraLength)) {
+            if (!emit(buffer, pos, limit, wireRoom, c, kind, c.isn, 0, 0, extra, extraLength)) {
                 full = true;
                 break;
             }
@@ -522,6 +544,10 @@ uint16_t BeeBusTunnels::appendSections(uint8_t* buffer, uint16_t& pos, uint16_t 
             if (n > BEEBUS_TUNNEL_SEGMENT_MAX) n = BEEBUS_TUNNEL_SEGMENT_MAX;
             if (n > pendingBytes) n = pendingBytes;
             if (n > usable) n = usable;
+            // And what fits on the wire, escapes counted, after the section's
+            // header and the acknowledgement fields escaped at worst.
+            const uint16_t headWire = (uint16_t)(2 * overhead);
+            n = fitWire(c, c.txSent, n, wireRoom > headWire ? (uint16_t)(wireRoom - headWire) : 0);
 
             // The end of a frame is no place for a scrap of a segment that the
             // next frame would carry whole.
@@ -533,7 +559,7 @@ uint16_t BeeBusTunnels::appendSections(uint8_t* buffer, uint16_t& pos, uint16_t 
             }
 
             const uint16_t seq = (uint16_t)(c.txBase + c.txSent);
-            if (!emit(buffer, pos, limit, c, BEEBUS_TUN_DATA, seq, c.txSent, n, nullptr, 0)) {
+            if (!emit(buffer, pos, limit, wireRoom, c, BEEBUS_TUN_DATA, seq, c.txSent, n, nullptr, 0)) {
                 full = true;
                 break;
             }
@@ -547,7 +573,7 @@ uint16_t BeeBusTunnels::appendSections(uint8_t* buffer, uint16_t& pos, uint16_t 
 
         if (canSendFin(c, quiet)) {
             const uint16_t finSeq = (uint16_t)(c.txBase + c.txLen);
-            if (!emit(buffer, pos, limit, c, BEEBUS_TUN_CLOSE, finSeq, 0, 0, nullptr, 0)) {
+            if (!emit(buffer, pos, limit, wireRoom, c, BEEBUS_TUN_CLOSE, finSeq, 0, 0, nullptr, 0)) {
                 full = true;
                 break;
             }
@@ -561,7 +587,7 @@ uint16_t BeeBusTunnels::appendSections(uint8_t* buffer, uint16_t& pos, uint16_t 
         // window: a DATA section with no data.
         if ((c.ackDue || c.probeDue) && c.rcvSynced && !c.detached) {
             const uint8_t kind = (uint8_t)(BEEBUS_TUN_DATA | (c.probeDue ? BEEBUS_TUN_F_ACKREQ : 0));
-            if (!emit(buffer, pos, limit, c, kind, (uint16_t)(c.txBase + c.txSent), 0, 0, nullptr,
+            if (!emit(buffer, pos, limit, wireRoom, c, kind, (uint16_t)(c.txBase + c.txSent), 0, 0, nullptr,
                       0)) {
                 full = true;
                 break;

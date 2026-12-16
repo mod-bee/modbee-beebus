@@ -123,7 +123,12 @@ size_t SimMedium::transmitRadio(SimTransport* from, const uint8_t* data, size_t 
     const size_t packet = _radio.packetBytes ? _radio.packetBytes : 255;
     bytesCarried += length;
     framesCarried++;
+    if (length > largestWrite) largestWrite = length;
     if (onTransmit) onTransmit(from, data, length);
+    if (_radio.writeMaxBytes && length > _radio.writeMaxBytes) {
+        writesTooLarge++;
+        return length;
+    }
     for (size_t off = 0; off < length; off += packet) {
         const size_t n = length - off < packet ? length - off : packet;
         // In the modem once its last byte has come over the serial line; on

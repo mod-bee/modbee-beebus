@@ -114,12 +114,15 @@ public:
     // Bytes on the wire of the last frame this node sent.
     uint16_t lastTxWireLen() const { return _lastTxWireLen; }
 
-    // The largest frame the next build may make, and the slow start behind
-    // it: a pass answered first time after a frame of `wireLen` bytes lets the
-    // cap grow; one that needed a retry makes it shrink. It grows only once
-    // what a byte costs has been measured, since every allowance for a larger
-    // frame is priced with that cost and until then would be priced at the
-    // line's.
+    // The largest frame the next build may make, in bytes on the wire (escapes,
+    // CRC and both flags counted), and the slow start behind it: a pass
+    // answered first time after a frame of `wireLen` bytes lets the cap grow;
+    // one that needed a retry makes it shrink. It grows only once what a byte
+    // costs has been measured, since every allowance for a larger frame is
+    // priced with that cost and until then would be priced at the line's.
+    // frameCeiling() is the configured maxFrameBytes, which no frame passes:
+    // a radio modem with a packet limit loses what is longer, and nothing on
+    // the bus can measure that.
     uint16_t frameLimit() const;
     uint16_t frameCap() const { return _frameCap; }
     uint16_t frameCeiling() const;
@@ -188,8 +191,18 @@ private:
     uint16_t _frameCap = BEEBUS_FRAME_START_BYTES;
 
     // What the frame being built may reach. Set at the start of a build; a
-    // first section too large for it is let through alone, up to the buffer.
+    // first section too large for it is let through alone, up to the
+    // ceiling. _buildLimit bounds the bytes before escaping (never more than
+    // on the wire), _wireLimit the bytes on the wire, of which _wireUsed are
+    // spoken for: the opening flag and everything appended so far.
     uint16_t _buildLimit = BEEBUS_MAX_TX_BUFFER;
+    uint16_t _wireLimit = BEEBUS_MAX_TX_BUFFER;
+    uint16_t _wireUsed = 0;
+    // Charges buffer[from, to) to the frame on the wire, plus `extra` for bytes
+    // not yet final; false, charging nothing, when the frame would pass
+    // _wireLimit with its CRC and closing flag still to come.
+    bool takeWire(const uint8_t* buffer, uint16_t from, uint16_t to, uint16_t extra);
+    uint16_t wireRoom() const;
 
     // Set when a frame has been received and acted on, cleared by whoever acts
     // on the gap it left behind.

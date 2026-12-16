@@ -836,17 +836,44 @@ bool BeeBusIO::sendDataFrame(const BeeBusHeader& tokenHeader) {
     }
     const uint16_t flagsPos = BEEBUS_HDR_FLAGS;
 
-    // As large as the link has shown it carries, and no larger than configured.
+    // As large as the link has shown it carries, and no larger than configured,
+    // counted as the frame goes on the wire: escapes, the CRC and both flags.
+    // A radio modem with a packet limit counts the bytes it is handed, and an
+    // escaped byte is two of them.
     const uint16_t limit = frameLimit();
+    const uint16_t ceiling = frameCeiling();
     _buildLimit = limit;
+    _wireLimit = limit;
+    _wireUsed = 0;
+    if (!takeWire(buffer, 1, pos, 1)) {   // The header, and the opening flag
+        return false;
+    }
 
     // Each section in turn: the ready operations, in queue order, then the
     // responses. The build stops at the first that will not fit; whatever was
-    // left behind stays queued for the next token.
+    // left behind stays queued for the next token. One section larger than
+    // the frames the link has carried so far goes alone, as large as the link
+    // takes; one larger than that can never go, and is given up.
     BeeBusList<OpKey>& sentOps = operations.frameSent;
     sentOps.clear();
+    // At most one of each can never go: the first, alone in the frame.
+    bool opTooLarge = false;
+    OpKey tooLarge{0, 0, false};
+    bool responseTooLarge = false;
     size_t responsesSent = 0;
     bool full = false;
+    auto stampReserve = [](uint8_t pduType, uint16_t length) -> uint16_t {
+        if (pduType != BEEBUS_PDU_TOPIC) return 0;
+        return length < BEEBUS_TOPIC_STAMP_BYTES ? length : (uint16_t)BEEBUS_TOPIC_STAMP_BYTES;
+    };
+    // Rebuilds the build limits for a section alone in its frame, up to the
+    // ceiling; false when they are there already.
+    auto raiseToCeiling = [&]() -> bool {
+        if (_wireLimit >= ceiling) return false;
+        _buildLimit = ceiling;
+        _wireLimit = ceiling;
+        return true;
+    };
 
     const BeeBusList<BeeBusPendingModbusOp>& pending = operations.getPendingOps();
     for (size_t k = 0; k < ready.size() && !full; k++) {
@@ -861,28 +888,46 @@ bool BeeBusIO::sendDataFrame(const BeeBusHeader& tokenHeader) {
             continue;   // Concluded meanwhile by a handler
         }
         const uint16_t sectionAt = pos;
-        if (!appendSection(buffer, pos, found->pduType, found->destNodeID, found->req,
-                           found, found->wantsAck && !found->req.isResponse, found->opId)) {
-            // One section larger than the limit would otherwise never go: it
-            // goes alone, in a frame of its own, as large as it needs.
-            const bool alone = sentOps.size() == 0 && _buildLimit < BEEBUS_MAX_TX_BUFFER;
-            _buildLimit = BEEBUS_MAX_TX_BUFFER;
-            if (!alone || !appendSection(buffer, pos, found->pduType, found->destNodeID,
-                                         found->req, found,
-                                         found->wantsAck && !found->req.isResponse,
-                                         found->opId)) {
+        const bool wantsAck = found->wantsAck && !found->req.isResponse;
+        auto append = [&]() -> bool {
+            if (!appendSection(buffer, pos, found->pduType, found->destNodeID, found->req,
+                               found, wantsAck, found->opId)) {
+                return false;
+            }
+            if (!takeWire(buffer, sectionAt, pos,
+                          stampReserve(found->pduType, (uint16_t)(pos - sectionAt)))) {
+                pos = sectionAt;
+                return false;
+            }
+            return true;
+        };
+        if (!append()) {
+            const bool alone = sentOps.size() == 0;
+            if (alone && raiseToCeiling() && append()) {
+                full = true;   // Nothing else rides with it
+            } else {
+                if (alone) {
+                    opTooLarge = true;
+                    tooLarge = ready[k];
+                }
                 full = true;
                 break;
             }
-            full = true;   // Nothing else rides with it
         }
         // Numbered as it goes into the frame, in the order it goes: stream
-        // numbers and request IDs are only ever spent on what is sent.
+        // numbers and request IDs are only ever spent on what is sent. The
+        // section was charged as if the bytes this writes were all escaped;
+        // now they are known, it is charged what it costs.
         if (found->pduType == BEEBUS_PDU_TOPIC) {
+            const uint16_t length = (uint16_t)(pos - sectionAt);
+            const uint16_t charged = (uint16_t)(BeeBusFrame::wireCost(buffer + sectionAt, length) +
+                                                stampReserve(found->pduType, length));
             BeeBusPendingModbusOp* stored = operations.findByOpId(found->destNodeID, found->opId);
             _protocol.stampTopicSection(found->destNodeID, &buffer[sectionAt + 3],
                                         (uint16_t)found->req.data.size(),
                                         stored ? &stored->req : nullptr);
+            _wireUsed = (uint16_t)(_wireUsed - charged +
+                                   BeeBusFrame::wireCost(buffer + sectionAt, length));
         }
         sentOps.push_back(ready[k]);
     }
@@ -891,29 +936,67 @@ bool BeeBusIO::sendDataFrame(const BeeBusHeader& tokenHeader) {
     for (size_t i = 0; i < responseCount && i < responses.size() && !full; i++) {
         const BeeBusPendingResponse& resp = responses[i];
         const uint16_t sectionAt = pos;
-        if (!appendSection(buffer, pos, resp.pduType, resp.destNodeID, resp.response,
-                           nullptr, false, 0)) {
-            const bool alone = sentOps.size() + responsesSent == 0 && _buildLimit < BEEBUS_MAX_TX_BUFFER;
-            _buildLimit = BEEBUS_MAX_TX_BUFFER;
-            if (!alone || !appendSection(buffer, pos, resp.pduType, resp.destNodeID,
-                                         resp.response, nullptr, false, 0)) {
+        auto append = [&]() -> bool {
+            if (!appendSection(buffer, pos, resp.pduType, resp.destNodeID, resp.response,
+                               nullptr, false, 0)) {
+                return false;
+            }
+            if (!takeWire(buffer, sectionAt, pos,
+                          stampReserve(resp.pduType, (uint16_t)(pos - sectionAt)))) {
+                pos = sectionAt;
+                return false;
+            }
+            return true;
+        };
+        if (!append()) {
+            const bool alone = sentOps.size() + responsesSent == 0;
+            if (alone && raiseToCeiling() && append()) {
+                full = true;
+            } else {
+                responseTooLarge = alone;
                 full = true;
                 break;
             }
-            full = true;
         }
         if (resp.pduType == BEEBUS_PDU_TOPIC) {
+            const uint16_t length = (uint16_t)(pos - sectionAt);
+            const uint16_t charged = (uint16_t)(BeeBusFrame::wireCost(buffer + sectionAt, length) +
+                                                stampReserve(resp.pduType, length));
             _protocol.stampTopicSection(resp.destNodeID, &buffer[sectionAt + 3],
                                         (uint16_t)resp.response.data.size(), nullptr);
+            _wireUsed = (uint16_t)(_wireUsed - charged +
+                                   BeeBusFrame::wireCost(buffer + sectionAt, length));
         }
         responsesSent++;
     }
 
     // Then tunnels, into whatever room the frame has left: a stream has no
-    // deadline the way a request or an answer does, and on a frame of this
-    // size there is usually most of a kilobyte left over.
+    // deadline the way a request or an answer does, and on a large frame there
+    // is usually most of it left over.
+    uint16_t tunnelRoom = wireRoom();
     const uint16_t tunnelSections =
-        _protocol.tunnels().appendSections(buffer, pos, (uint16_t)(limit - 2), quiet);
+        _protocol.tunnels().appendSections(buffer, pos, (uint16_t)(_buildLimit - 2), tunnelRoom, quiet);
+    _wireUsed = (uint16_t)(_wireUsed + (wireRoom() - tunnelRoom));
+
+    // What can never go: larger alone than the largest frame the link takes.
+    // An operation fails with TooLarge; an answer is dropped, and its asker
+    // hears nothing, as from a node that could not answer.
+    if (opTooLarge) {
+        BEEBUS_DEBUG_IO("FRAME BUILD: operation for Node:%d larger than the link's frames",
+            tooLarge.node);
+        operations.removePendingOperation(tooLarge.node, tooLarge.opId, BeeBusResult::TooLarge);
+        _protocol.reportError(BeeBusError::BufferOverflow,
+                              "Operation larger than the link's largest frame, given up");
+    }
+    if (responseTooLarge && responses.size() > 0) {
+        // The first in the queue, and nothing went before it.
+        const uint8_t type = responses[0].pduType, node = responses[0].destNodeID;
+        const uint8_t function = responses[0].response.function;
+        const uint16_t address = responses[0].response.startAddr;
+        operations.removePendingResponse(type, node, function, address);
+        _protocol.reportError(BeeBusError::BufferOverflow,
+                              "Answer larger than the link's largest frame, dropped");
+    }
 
     // Nothing fitted after all, so the frame does not carry sections and must
     // not claim to. The bit pulls no byte in, so clearing it in place is safe.
@@ -962,6 +1045,18 @@ bool BeeBusIO::sendDataFrame(const BeeBusHeader& tokenHeader) {
     }
 
     return sent;
+}
+
+bool BeeBusIO::takeWire(const uint8_t* buffer, uint16_t from, uint16_t to, uint16_t extra) {
+    const uint32_t cost = (uint32_t)BeeBusFrame::wireCost(buffer + from, (uint16_t)(to - from)) + extra;
+    if ((uint32_t)_wireUsed + cost + BEEBUS_WIRE_TAIL_BYTES > _wireLimit) return false;
+    _wireUsed = (uint16_t)(_wireUsed + cost);
+    return true;
+}
+
+uint16_t BeeBusIO::wireRoom() const {
+    const uint32_t spoken = (uint32_t)_wireUsed + BEEBUS_WIRE_TAIL_BYTES;
+    return spoken < _wireLimit ? (uint16_t)(_wireLimit - spoken) : 0;
 }
 
 bool BeeBusIO::appendSection(uint8_t* buffer, uint16_t& pos, uint8_t pduType,
@@ -1286,7 +1381,7 @@ uint16_t BeeBusIO::frameLimit() const {
 uint16_t BeeBusIO::frameCeiling() const {
     uint16_t ceiling = bb_setting<uint16_t>(_protocol.config().maxFrameBytes, BEEBUS_MAX_TX_BUFFER);
     if (ceiling > BEEBUS_MAX_TX_BUFFER) ceiling = BEEBUS_MAX_TX_BUFFER;
-    if (ceiling < BEEBUS_FRAME_START_BYTES) ceiling = BEEBUS_FRAME_START_BYTES;
+    if (ceiling < BEEBUS_FRAME_MIN_WIRE_BYTES) ceiling = BEEBUS_FRAME_MIN_WIRE_BYTES;
     return ceiling;
 }
 

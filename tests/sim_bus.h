@@ -76,6 +76,10 @@ struct SimRadio {
     uint16_t packetBytes = 255;  // a modem's packet
     uint32_t overheadUs = 10000; // preamble, sync, header: air time a packet costs beyond its bytes
     uint32_t backoffUs = 20000;  // random wait for a free channel
+    // The most one write to the modem may hold (0: any). A modem with a packet
+    // buffer (Ebyte's E52: 200 bytes) loses a longer write whole: it arrives
+    // nowhere, and nothing on the bus can tell why.
+    uint16_t writeMaxBytes = 0;
 };
 
 class SimMedium {
@@ -106,6 +110,8 @@ public:
     uint64_t collisions = 0;        // Two senders on the line at once
     uint64_t busyNs = 0;            // Time the line spent carrying bytes
     uint64_t radioQueueMaxNs = 0;   // Radio: the longest a packet waited for the channel
+    uint64_t writesTooLarge = 0;    // Radio: writes over the modem's writeMaxBytes, lost whole
+    size_t largestWrite = 0;        // The longest single write any node made
     uint64_t airFreeNs() const { return _airFreeNs; }   // Radio: when the channel is next free
 
 private:

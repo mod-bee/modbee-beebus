@@ -13,8 +13,11 @@ FLAG │ SRC │ NEXT │ FLAGS │ [optional fields] │ [sections] │ CRC16 �
 Only `SRC`, `NEXT`, `FLAGS` and the CRC are always present. Everything else is
 announced by a bit in `FLAGS`. The shortest legal frame is **6 bytes**
 (`BEEBUS_MIN_FRAME_LEN`), and the longest is **1024** (`BEEBUS_MAX_TX_BUFFER`),
-from the opening flag to the end of the CRC, before escaping. A section holds at
-most 511 bytes (its length field is nine bits), so a long frame carries several.
+from the opening flag to the end of the CRC, before escaping. A sender bounds
+what it sends on the wire as well, escapes and flags counted
+(`BeeBusConfig::maxFrameBytes`, for a radio modem with a packet limit). A
+section holds at most 511 bytes (its length field is nine bits), so a long frame
+carries several.
 Every node on a segment must agree on the limit: a receiver abandons a frame
 longer than its buffer as noise. A small board may lower both buffers with
 `-DBEEBUS_MAX_RX_BUFFER=512 -DBEEBUS_MAX_TX_BUFFER=512`, for the whole segment.

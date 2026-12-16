@@ -194,10 +194,12 @@ public:
     bool hasWork(bool quiet) const;
 
     // Appends tunnel sections at `pos`, up to `limit` (the CRC's two bytes are
-    // already outside it), and returns how many went in. What is appended is
-    // taken as sent: a frame that then fails to go out is a lost frame, and is
-    // recovered as one.
-    uint16_t appendSections(uint8_t* buffer, uint16_t& pos, uint16_t limit, bool quiet);
+    // already outside it) and to `wireRoom` bytes on the wire, escapes counted,
+    // which it lessens by what it uses; returns how many went in. What is
+    // appended is taken as sent: a frame that then fails to go out is a lost
+    // frame, and is recovered as one.
+    uint16_t appendSections(uint8_t* buffer, uint16_t& pos, uint16_t limit, uint16_t& wireRoom,
+                            bool quiet);
 
     // One tunnel section addressed to this node, from DEST onward excluded.
     void receive(uint8_t srcNodeID, const uint8_t* pdu, uint16_t length);
@@ -314,7 +316,10 @@ private:
     void maybeAdvertise(Channel& c);
 
     // Writes one section. False, with pos unchanged, when it does not fit.
-    bool emit(uint8_t* buffer, uint16_t& pos, uint16_t limit, Channel& c, uint8_t kind,
-              uint16_t seq, uint16_t dataOffset, uint16_t dataLength, const uint8_t* extra,
-              uint16_t extraLength);
+    bool emit(uint8_t* buffer, uint16_t& pos, uint16_t limit, uint16_t& wireRoom, Channel& c,
+              uint8_t kind, uint16_t seq, uint16_t dataOffset, uint16_t dataLength,
+              const uint8_t* extra, uint16_t extraLength);
+    // How many of the `n` bytes at `offset` in c's send buffer fit in `room`
+    // bytes on the wire, escapes counted.
+    uint16_t fitWire(const Channel& c, uint16_t offset, uint16_t n, uint16_t room) const;
 };

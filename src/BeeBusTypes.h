@@ -406,6 +406,9 @@ enum class BeeBusResult : uint8_t {
     TypeMismatch,     // The value's type differs from the binding at the other end
     NotSubscribed,    // No subscription to that topic to act on
     BufferFull,       // A store-and-forward ring overwrote its oldest sample
+
+    // Link
+    TooLarge,         // Larger than the largest frame the link carries (maxFrameBytes)
 };
 
 // True when an operation was accepted, immediately or for a later token.
@@ -433,6 +436,7 @@ inline const char* bb_resultName(BeeBusResult result) {
         case BeeBusResult::TypeMismatch:    return "TypeMismatch";
         case BeeBusResult::NotSubscribed:   return "NotSubscribed";
         case BeeBusResult::BufferFull:      return "BufferFull";
+        case BeeBusResult::TooLarge:        return "TooLarge";
     }
     return "Unknown";
 }

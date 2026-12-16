@@ -1,5 +1,32 @@
 # Changelog
 
+## 0.3.0
+
+Radio modems with a packet limit. On the wire as 0.2.x: they mix on a segment.
+`BeeBusResult::TooLarge` is new.
+
+### Changed
+
+- **`maxFrameBytes` counts bytes on the wire**, escapes, CRC and both flags
+  included, and no frame passes it: tunnel data is cut to what fits once
+  escaped, and a section larger than the frames carried so far goes alone up to
+  `maxFrameBytes`, no further. Before, it bounded the bytes before escaping, and
+  a section larger than it went alone at any size. A modem that loses a longer
+  write (Ebyte's E52 at 200 bytes) lost those frames whole, and every resend of
+  them. Its least value is now 32 (`BEEBUS_FRAME_MIN_WIRE_BYTES`).
+- **An operation that cannot fit even alone** is given up with
+  `BeeBusResult::TooLarge`, and `onError` says so (`BufferOverflow`). An answer
+  that large is dropped.
+
+### Tests
+
+- `tunnel_over_e52`: the E52 as measured on the bench (115200 to the modem,
+  62.5 kbit/s on the air, ~150 ms a hop, a 200-byte write limit) with
+  `maxFrameBytes` 200: no write over the limit, 8 KB each way at 177 B/s.
+  Without the setting the same link loses 37 frames whole and the transfer
+  crawls at 5 B/s.
+- `operation_larger_than_link_given_up`.
+
 ## 0.2.2
 
 Windows of several rotations. On the wire as 0.2.0 and 0.2.1; they mix on a

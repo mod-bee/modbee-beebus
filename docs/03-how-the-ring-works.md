@@ -48,7 +48,7 @@ there is genuinely nothing to say.
 
 What goes into the frame is, in order: the operations this node is starting,
 the answers it owes, then [tunnel](14-tunnels.md) segments in whatever room is
-left, up to 1024 bytes in all. Tunnels go last because a stream has no deadline
+left, up to 1024 bytes in all, or the link's `maxFrameBytes` on the wire. Tunnels go last because a stream has no deadline
 the way a request or an answer does, and on a frame of that size there is
 usually most of a kilobyte left over.
 

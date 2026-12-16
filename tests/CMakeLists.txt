@@ -27,6 +27,7 @@ set(BEEBUS_TEST_NAMES
     frame_debug_shows_bulk
     ring_registers_and_topics
     ring_member_lost_soon_after_forming
+    operation_larger_than_link_given_up
     tunnel_open_refuse_close
     tunnel_channels_run_out
     tunnel_100k_both_ways_under_loss
@@ -44,6 +45,7 @@ set(BEEBUS_TEST_NAMES
     tunnel_over_radio_1200
     tunnel_over_mesh
     tunnel_over_radio_clean
+    tunnel_over_e52
     lost_token_regenerated
     lost_token_regenerated_over_radio
     window_counts_spread_once

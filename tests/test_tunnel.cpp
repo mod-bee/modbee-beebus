@@ -416,6 +416,9 @@ struct RadioLink {
     uint32_t jitterUs;
     double loss;
     uint8_t nodes;
+    uint16_t writeMax = 0;       // the modem's largest write (SimRadio::writeMaxBytes)
+    uint32_t overheadUs = 10000; // a packet's air time beyond its bytes
+    uint32_t backoffUs = 20000;
 };
 
 void runOverRadio(const RadioLink& link) {
@@ -425,6 +428,9 @@ void runOverRadio(const RadioLink& link) {
     radio.airBitsPerSecond = link.airBps;
     radio.delayUs = link.delayUs;
     radio.jitterUs = link.jitterUs;
+    radio.writeMaxBytes = link.writeMax;
+    radio.overheadUs = link.overheadUs;
+    radio.backoffUs = link.backoffUs;
     net.medium.setRadio(radio);
     if (getenv("BB_FRAMES")) net.medium.onTransmit = [&net](const sim::SimTransport*, const uint8_t* data, size_t len) {
         const std::vector<uint8_t> body = sim::unescapeFrame(data, len);
@@ -433,6 +439,7 @@ void runOverRadio(const RadioLink& link) {
                     (unsigned)body[BEEBUS_HDR_SRC + 1], body.size(), (unsigned)body[BEEBUS_HDR_FLAGS]);
     };
     BeeBusConfig config;
+    if (link.writeMax) config.maxFrameBytes = link.writeMax;   // what the IDE sets for the modem
     if (getenv("BB_MAXFRAME")) config.maxFrameBytes = (uint16_t)atoi(getenv("BB_MAXFRAME"));
     BeeBusAPI& gw = net.add(1, config);
     BeeBusAPI& plc = net.add(2, config);
@@ -518,6 +525,13 @@ void runOverRadio(const RadioLink& link) {
     CHECK(net.runUntil([&]() { return stateIs(gw, h, BeeBusTunnelState::Failed); }, 1800000));
     net.onStep = nullptr;
     NOTE("%s: silent peer, Failed after %.1f s", link.name, (net.nowMs() - mutedAt) / 1000.0);
+    // A frame the modem cannot take is lost whole: there must be none.
+    NOTE("%s: the longest write %zu B, %llu over the modem's limit", link.name, net.medium.largestWrite,
+         (unsigned long long)net.medium.writesTooLarge);
+    if (link.writeMax) {
+        CHECK_EQ(net.medium.writesTooLarge, 0ull);
+        CHECK(net.medium.largestWrite <= link.writeMax);
+    }
 }
 
 } // namespace
@@ -538,6 +552,18 @@ BB_TEST(tunnel_over_radio_1200) {
 // with most of a second of jitter, and five nodes sharing the air.
 BB_TEST(tunnel_over_mesh) {
     runOverRadio({"mesh", 9600, 1200, 1000000, 800000, 0.05, 5});
+}
+
+// Ebyte's E52 LoRa mesh modem as measured on the bench: 115200 to the modem,
+// 62.5 kbit/s on the air, about 150 ms from a write to the far modem's output
+// in steps of its 50 ms tick, and a 200-byte packet buffer that loses a longer
+// write whole. maxFrameBytes is set to the buffer, as the IDE does for the HAT.
+BB_TEST(tunnel_over_e52) {
+    RadioLink e52{"E52", 115200, 62500, 100000, 100000, 0.02, 3};
+    e52.writeMax = 200;
+    e52.overheadUs = 30000;
+    e52.backoffUs = 20000;
+    runOverRadio(e52);
 }
 
 // The same radio with nothing lost: what queueing alone costs.

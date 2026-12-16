@@ -156,6 +156,18 @@ inline T bb_setting(T configured, T builtIn) {
 // carry them never cost the ring a member to find that out.
 #define BEEBUS_FRAME_START_BYTES    (8 * BEEBUS_CONTROL_FRAME_MAX)
 
+// The least maxFrameBytes can be: a control frame with every byte escaped.
+#define BEEBUS_FRAME_MIN_WIRE_BYTES (2 * BEEBUS_CONTROL_FRAME_MAX)
+
+// What a frame still needs on the wire once its last section is in: the CRC,
+// both bytes escaped at worst, and the closing flag.
+#define BEEBUS_WIRE_TAIL_BYTES      5
+
+// Of a topic section, the first bytes the protocol may write once it is in the
+// frame (a stream number, a request ID, a RESULT's value), charged as escaped
+// until they are: what is numbered is sent, never taken back for want of room.
+#define BEEBUS_TOPIC_STAMP_BYTES    16
+
 // Token passes a node may hear go by without one being addressed to it before
 // it concludes the ring is running without it. Evidence rather than a timeout:
 // a member is handed the token once per rotation. Comfortably more than
