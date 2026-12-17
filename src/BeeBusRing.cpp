@@ -521,33 +521,6 @@ uint8_t BeeBusProtocol::memberAfter(uint8_t nodeID) const {
     return nodeID;
 }
 
-uint8_t BeeBusProtocol::successorVisitInterval() const {
-    // Nothing to skip to, or nothing measured to judge by.
-    if (_ringMemberCount <= 2 || !_rotationTiming.isReady()) {
-        return 1;
-    }
-
-    const bb_time_t hop = getHopTime(successor());
-    const bb_time_t rotation = _rotationTiming.smoothed();
-    if (hop == 0 || rotation <= hop) {
-        return 1;
-    }
-
-    // One hop against the average of the rest. A uniform ring gives a ratio of
-    // one and skips nobody. Safe only because a lap that skipped somebody is
-    // not folded into the rotation estimate, which would otherwise make the
-    // skipped hop look like an ever larger share and starve the node out.
-    const bb_time_t others = (rotation - hop) / (bb_time_t)(_ringMemberCount - 1);
-    if (others == 0) {
-        return 1;
-    }
-
-    const bb_time_t ratio = hop / others;
-    if (ratio < bb_setting<uint8_t>(_config.tokenShareMinRatio, BEEBUS_TOKEN_SHARE_MIN_RATIO)) return 1;
-    return ratio > bb_setting<uint8_t>(_config.tokenShareMax, BEEBUS_TOKEN_SHARE_MAX) ? (uint8_t)bb_setting<uint8_t>(_config.tokenShareMax, BEEBUS_TOKEN_SHARE_MAX)
-                                          : (uint8_t)ratio;
-}
-
 bool BeeBusProtocol::isLowestMemberID() const {
     return memberRank() == 0;
 }

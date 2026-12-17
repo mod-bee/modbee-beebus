@@ -248,8 +248,9 @@ lossy wire.
 
 That is the whole point of measuring timing rather than configuring it. A node
 behind a radio has a hop time ten or a hundred times its neighbours', BeeBus
-measures it, gives that link the timeouts it deserves, and gives that node the
-token less often so it does not pace the whole segment.
+measures it and gives that link the timeouts it deserves. It still gets the
+token every rotation, so a radio paces the ring it is in: keep a fast wired
+segment in a ring of its own (see Uneven links in the ring chapter).
 
 A transparent modem whose air is slower than its serial side (9600 to the
 module, 1200 on the air, say) holds bytes back by a cost nothing on the serial

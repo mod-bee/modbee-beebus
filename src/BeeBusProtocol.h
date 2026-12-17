@@ -143,11 +143,8 @@ public:
     // wrapping at the top.
     uint8_t successor() const;
 
-    // The member after nodeID, for when the successor is skipped this rotation.
+    // The member after nodeID, for when the successor did not take the token.
     uint8_t memberAfter(uint8_t nodeID) const;
-
-    // How often the successor should be given the token, as one rotation in N.
-    uint8_t successorVisitInterval() const;
 
     // --- Token ---
     void handleTokenReceived(uint8_t fromNodeID, bool addressedToUs = true);
@@ -803,10 +800,6 @@ private:
 
     bb_time_t _lastHeldToken;
 
-    // Rotations since the successor was last given the token, for a successor
-    // slow enough to be worth skipping.
-    uint8_t _rotationsSinceSuccessorVisit;
-
     bool _tokenReceivedForUs;
     bool _tokenConfirmed;
 
@@ -818,8 +811,7 @@ private:
     // confirmed the pending pass. A hop timed per peer is the peer's
     // turnaround: how long its frame took to arrive is how much it had to
     // say, not how slowly it answers, and a peer carrying a tunnel's full
-    // frames would otherwise look like a slow link the ring should visit
-    // less often (successorVisitInterval) and be starved of turns.
+    // frames would otherwise look like a slow link and be timed out early.
     bb_time_t _lastFrameAirMs = 0;
     bb_time_t _confirmAirMs = 0;
     bool _confirmFresh = false;   // The pass was confirmed by a turn not heard before

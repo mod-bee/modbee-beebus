@@ -57,10 +57,6 @@ struct BeeBusConfig {
     uint8_t   estimatorWarmup    = BEEBUS_AUTO;   // 4
     uint8_t   retrySpreadPercent = BEEBUS_AUTO;   // 50
 
-    // Token share
-    uint8_t tokenShareMinRatio = BEEBUS_AUTO;     // 4
-    uint8_t tokenShareMax      = BEEBUS_AUTO;     // 1 (off)
-
     // Failsafe
     bool enableFailSafe = false;
 
@@ -305,9 +301,7 @@ hand it the token. If you pin one, check the others still make sense beside it.
 
 `solicitSpreadMax` bounds how far a lone node's response window may widen, and
 `announceSpreadFrames` over how many chances a waiting node spreads its
-requests to join. `tokenShareMinRatio` and `tokenShareMax` decide when a slow
-link is visited less often than the rest; sharing is off unless
-`tokenShareMax` is set above 1.
+requests to join.
 
 `streamWindow` is how many RELIABLE values may be in flight to one peer before
 further changes wait and coalesce, and `rotationsStreamResend` how long a

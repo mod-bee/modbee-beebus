@@ -22,7 +22,6 @@ BeeBusProtocol::BeeBusProtocol()
       _hopSampleValid(false),
       _observedSampleValid(true),
       _lastHeldToken(0),
-      _rotationsSinceSuccessorVisit(0),
       _tokenReceivedForUs(false),
       _tokenConfirmed(false),
       _confirmedBy(0),
@@ -549,47 +548,16 @@ void BeeBusProtocol::loop() {
                                   _operations.getPendingOpCount() > 0 ||
                                   _tunnels.hasWork(bulkQuiet());
 
-            // The token goes to the next member by ID, except that a successor
-            // whose link costs many times the rest of the ring is given it less
-            // often, so one radio hop does not pace a whole wired segment.
-            //
-            // Decided once a turn. This state is passed through many times
-            // before the line is free to send, and a retry comes back to it
-            // too; counted on each pass, the one turn in N meant for the slow
-            // successor was spent and skipped again before it could be sent,
-            // and that member was never visited at all. A retry goes where its
-            // turn's pass went.
+            // The token goes to the next member by ID, every member every
+            // rotation. Decided once a turn: this state is passed through many
+            // times before the line is free to send, and a retry comes back to
+            // it too. A retry goes where its turn's pass went.
             uint8_t nextNodeID = successor();
-            const uint8_t visitInterval = successorVisitInterval();
             if (_turnSuccessor != 0 && isMember(_turnSuccessor)) {
                 nextNodeID = _turnSuccessor;
             } else if (!_freshTurn && _pendingSuccessor != 0 && _pendingSuccessor != _nodeID &&
                        isMember(_pendingSuccessor)) {
                 nextNodeID = _pendingSuccessor;
-            } else if (visitInterval > 1) {
-                if (_rotationsSinceSuccessorVisit + 1 < visitInterval) {
-                    const uint8_t skipTo = memberAfter(nextNodeID);
-                    if (skipTo != _nodeID && skipTo != nextNodeID) {
-                        BEEBUS_DEBUG_PROTOCOL("TOKEN: Node %d's hop costs %u ms against %u ms a rotation, "
-                            "visited one turn in %d: passing to Node %d",
-                            nextNodeID, (unsigned)getHopTime(nextNodeID),
-                            (unsigned)_rotationTiming.smoothed(), visitInterval, skipTo);
-                        _rotationsSinceSuccessorVisit++;
-                        nextNodeID = skipTo;
-
-                        // A lap that left a member out is not a rotation, and
-                        // folding it in is self-reinforcing: the estimate
-                        // shrinks, the slow hop looks like a larger share, and
-                        // the node is skipped harder still.
-                        discardTimingSample();
-                    } else {
-                        _rotationsSinceSuccessorVisit = 0;
-                    }
-                } else {
-                    _rotationsSinceSuccessorVisit = 0;
-                }
-            } else {
-                _rotationsSinceSuccessorVisit = 0;
             }
             _turnSuccessor = nextNodeID;
 

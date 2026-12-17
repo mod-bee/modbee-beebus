@@ -318,8 +318,8 @@ A hop is the successor's **turnaround**: the time from the end of the frame
 that passed the token to the start of the successor's answer, with the line
 time of both frames taken off. How long a peer's frame takes to arrive is how
 much it had to say, not how slowly it answers; left in, a node carrying a
-tunnel's full frames would look like a slow link to the rule below and be
-visited less often, just when it has the most to send.
+tunnel's full frames would look like a slow link, just when it has the most to
+send.
 
 A hop closed by a frame carrying `REPEAT` is not timed (Karn's rule again). A
 node repeats only after waiting out its own timeout, so that interval holds the
@@ -405,17 +405,13 @@ usefulness.
 
 ### Uneven links
 
-A node whose hop costs at least 4× the average of the rest is given the token
-every Nth rotation instead of every one, capped at every 4th.
-
-This is what stops one 900 MHz radio hop from pacing an entire wired segment.
-The ratio comes from the per-hop estimates, so a ring where every hop costs the
-same skips nobody, and the cap keeps a skipped node's turn well inside its own
-membership window.
-
-A lap that skipped somebody is not counted as a rotation. Without that the
-estimate would shrink, the slow hop would look like an even larger share, and
-the node would be starved out — the feedback loop closes on itself.
+Every member is handed the token every rotation, so one slow hop paces the
+whole ring. A segment that must stay fast while another is slow is a ring of
+its own: put the wired nodes on one line and the radio on another, and join
+them with a node that is a member of both (two `BeeBusAPI` instances), which
+serves and subscribes what has to cross. A transparent radio modem on a wired
+line would carry every frame of that line on the air anyway, so a fast wired
+rotation sharing it would flood the radio.
 
 ### What you can see
 
