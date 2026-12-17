@@ -86,6 +86,11 @@ public:
     bb_time_t effectiveGapUs() const;
     bb_time_t lineByteTimeUs() const;
 
+    // The configured silence after every frame that comes before the gap
+    // (BeeBusConfig::answerGap), and whether the bus is still inside it.
+    bb_time_t answerGapUs() const;
+    bool inAnswerGap() const { return silenceUs() < answerGapUs(); }
+
     // Microseconds since the last byte arrived.
     bb_time_t silenceUs() const;
 

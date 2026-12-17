@@ -242,11 +242,15 @@ void BeeBusProtocol::announceIfDue() {
     if (_state != BeeBusState::Joining || !_io) {
         return;
     }
-    const bool passOver = _passOverUs;
-    _passOverUs = false;
-    if (!passOver) {
+    if (!_passOverUs) {
         return;
     }
+    // Still inside the silence kept after every frame: the chance stands until
+    // it is over, or until another frame replaces it (observeFrame).
+    if (_io->inAnswerGap()) {
+        return;
+    }
+    _passOverUs = false;
 
     // Skipping whole chances separates two nodes waiting in the same gap. A gap
     // is too short to hold a backoff and too short to be scheduled within.

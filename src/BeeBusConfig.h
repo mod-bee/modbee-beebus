@@ -34,6 +34,16 @@ struct BeeBusConfig {
     // raised if the line turns out slower than it assumed.
     bb_time_t interframeGapUs = BEEBUS_AUTO;
 
+    // Silence every node keeps after each frame before anybody transmits, in
+    // milliseconds, ahead of the gap above. 0, the default, is right for a
+    // line. It is for a medium that sends every frame again by itself shortly
+    // after it was first carried, as a relaying radio mesh does: a node
+    // answering at once is drowned by that repeat, and the frame is lost
+    // although both ends saw it go. Set it to how long the medium takes to
+    // finish repeating a frame. A request to join waits it too, and then goes
+    // into the gap above as it does on a line.
+    bb_time_t answerGap = 0;
+
     // How long a node listens for an existing ring before speaking. Staggered
     // per node ID so nodes powered up together do not all speak at once.
     bb_time_t initialListenPeriod = 2000;

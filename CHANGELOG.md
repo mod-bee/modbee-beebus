@@ -1,5 +1,22 @@
 # Changelog
 
+## 0.1.6
+
+### Added
+
+- **`answerGap`** (milliseconds, default 0): silence every node keeps after
+  each frame before anybody transmits. For a medium that sends every frame
+  again by itself shortly after it was carried, as a relaying radio mesh does:
+  a node answering the token at once went on the air under that repeat, and
+  the pass was lost although both ends saw it go. Measured on three such
+  modems side by side, a token was retried about once in every 120 hops; with
+  the modems' random wait at 20 ms and a 50 ms gap, once in 1500, and each hop
+  was faster. A request to join waits the gap too, then goes into the line's
+  gap as before. 0 changes nothing on a line.
+- The test radio can repeat every packet from every other modem
+  (`SimRadio::repeatWithinUs`), and `answer_gap_over_repeating_radio` checks
+  the ring and a late joiner over it with and without the gap.
+
 ## 0.1.5
 
 **Breaking on the wire: every node on a segment must run 0.1.5.** The

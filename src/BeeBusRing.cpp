@@ -899,8 +899,10 @@ uint16_t BeeBusProtocol::byteTimeUs() const {
 }
 
 bb_time_t BeeBusProtocol::interframeGapUs() const {
-    // Derived in one place, by the layer that does the measuring.
-    return _io ? _io->effectiveGapUs() : _config.interframeGapUs;
+    // Derived in one place, by the layer that does the measuring. The silence
+    // kept ahead of it is part of every turnaround, so every timeout built on
+    // the gap allows for it.
+    return _io ? _io->answerGapUs() + _io->effectiveGapUs() : _config.interframeGapUs;
 }
 
 bb_time_t BeeBusProtocol::interframeGapMs() const {
