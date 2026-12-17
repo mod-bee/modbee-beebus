@@ -480,6 +480,9 @@ uint8_t BeeBusTopicHandler::handleRegister(const BeeBusTopicPdu& pdu, uint8_t sr
     }
 #endif
     _protocol.raiseTopicList(srcNodeID, pdu.entries[0]);
+    // A subscription the peer refused while the topic was missing is asked for
+    // again now that it is there.
+    _protocol.resubscribeTopic(srcNodeID, pdu.entries[0].topicID);
     return BEEBUS_TOP_OK;
 }
 

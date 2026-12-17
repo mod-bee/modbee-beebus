@@ -362,3 +362,25 @@ BB_TEST(topic_list_fetched_once) {
     CHECK_EQ(a.discoveredCount(2), 50);
     if (twice != 0 || done != 1) NOTE("%d entries reported more than once, %d completions", twice, done);
 }
+
+// A subscription the publisher refused because the topic was not there yet is
+// asked for again when the publisher announces the topic with
+// registerTopicWith: the subscriber gets its values without leaving the ring.
+BB_TEST(topic_refused_then_announced_is_subscribed) {
+    SimNetwork net(115200);
+    BeeBusAPI& a = net.add(1);
+    BeeBusAPI& b = net.add(2);
+    REQUIRE(net.formRing());
+
+    int32_t heard = 0;
+    REQUIRE(a.registerTopic(2, "late", 3000, &heard));
+    CHECK(bb_accepted(a.subscribe(2, 3000)));
+    net.runMs(500);   // Node 2 has no topic 3000: refused
+
+    int32_t counter = 7;
+    REQUIRE(b.addTopic("late", 3000, &counter));
+    CHECK(bb_accepted(b.registerTopicWith(1, 3000)));
+    CHECK(net.runUntil([&]() { return heard == 7; }, 3000));
+    counter = 8;
+    CHECK(net.runUntil([&]() { return heard == 8; }, 3000));
+}

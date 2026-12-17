@@ -456,6 +456,15 @@ void BeeBusProtocol::resubscribeTo(uint8_t nodeID) {
     }
 }
 
+void BeeBusProtocol::resubscribeTopic(uint8_t nodeID, uint16_t topicID) {
+    const uint16_t index = _topicMap.remoteIndex(nodeID, topicID);
+    if (index == BEEBUS_TOPIC_NONE) return;
+    const BeeBusRemoteTopic& topic = _topicMap.remoteAt(index);
+    if (topic.contractId == BEEBUS_SUB_NONE) return;
+    if (topic.flags & BEEBUS_REMOTE_F_SUBSCRIBED) return;
+    deferSubscribe(nodeID, topicID);
+}
+
 // --- Commissioning ---
 bool BeeBusProtocol::buildTopicListPage(uint16_t cursor, uint8_t maxEntries, bool withNames,
                                         BeeBusBytes& out, uint16_t& firstID) {

@@ -367,6 +367,11 @@ public:
     // lost its subscriber list.
     void resubscribeTo(uint8_t nodeID);
 
+    // Asks again for one topic a peer has just announced, when this node holds
+    // the terms for it and is not subscribed: the peer may have refused it
+    // before the topic was there.
+    void resubscribeTopic(uint8_t nodeID, uint16_t topicID);
+
     // Forgets a subscription held for a peer that never arrived, so an
     // unsubscribe before the peer turns up is not undone when it does.
     void dropDeferredSubscribe(uint8_t nodeID, uint16_t topicID);

@@ -36,6 +36,7 @@ set(BEEBUS_TEST_NAMES
     tunnel_flow_control
     topic_served_removed_and_served_again
     topic_lists_replaced_on_running_node
+    topic_refused_then_announced_is_subscribed
     topic_subscriber_restarts
     topic_flows_after_bulk
     topic_list_fetched_once
