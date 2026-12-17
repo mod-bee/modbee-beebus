@@ -38,6 +38,7 @@ set(BEEBUS_TEST_NAMES
     topic_lists_replaced_on_running_node
     topic_subscriber_restarts
     topic_flows_after_bulk
+    topic_list_fetched_once
     bulk_others_stand_back
     bulk_lapses_and_is_capped
     tunnel_throughput

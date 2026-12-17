@@ -439,14 +439,27 @@ uint8_t BeeBusTopicHandler::handleListReply(const BeeBusTopicPdu& pdu, uint8_t s
         _protocol.raiseTopicList(srcNodeID, pdu.entries[i]);
     }
 
-    // Pull the next page, so one fetch call walks the whole list.
+    // Pull the next page, so one fetch call walks the whole list. The page is
+    // in, so the request it answers is done: retired without a word, its
+    // completion carried on by the request for the next page and told at the
+    // last. Left in the queue, it timed out and went again, and every page
+    // after it was reported twice.
     if (pdu.more) {
+        BeeBusOperations& operations = _protocol.getOperations();
+        BeeBusCompletion carried;
+        if (BeeBusPendingModbusOp* asked =
+                operations.findTopicOp(srcNodeID, -1, BEEBUS_TOP_LIST_REQUEST)) {
+            carried = asked->onComplete;
+            asked->onComplete = BeeBusCompletion();
+            operations.completeTopicOp(srcNodeID, -1, BEEBUS_TOP_LIST_REQUEST,
+                                       BeeBusResult::Immediate);
+        }
         BeeBusBytes request;
         if (BeeBusTopicFrame::buildListRequest(request, pdu.nextCursor,
                                                BEEBUS_TOPIC_LIST_MAX_ENTRIES,
                                                pdu.hasNames)) {
             _protocol.queueTopicOp(srcNodeID, BEEBUS_TOP_LIST_REQUEST, pdu.nextCursor,
-                                   request, BeeBusDelivery::Unconfirmed, false, BeeBusCompletion());
+                                   request, BeeBusDelivery::Unconfirmed, false, carried);
         }
         return BEEBUS_TOP_OK;
     }

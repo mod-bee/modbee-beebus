@@ -312,3 +312,53 @@ BB_TEST(topic_flows_after_bulk) {
         }
     }
 }
+
+// A list longer than a page is walked once: every entry reported once, and
+// the caller told once, when the last page is in.
+BB_TEST(topic_list_fetched_once) {
+    SimNetwork net(115200);
+    BeeBusAPI& a = net.add(1);
+    BeeBusAPI& b = net.add(2);
+    REQUIRE(net.formRing());
+
+    static float values[50];
+    static char names[50][32];
+    for (int i = 0; i < 50; i++) {
+        std::snprintf(names[i], sizeof(names[i]), "Station/Pump %02d/Pressure", i);
+        REQUIRE(b.addTopic(names[i], (uint16_t)(100 + i), &values[i]));
+    }
+
+    int reported[50] = {};
+    int others = 0;
+    int done = 0;
+    BeeBusResult last = BeeBusResult::Queued;
+    a.onTopicList([&](uint8_t, const BeeBusTopicEntry& entry) {
+        if (entry.topicID >= 100 && entry.topicID < 150) {
+            reported[entry.topicID - 100]++;
+        } else {
+            others++;
+        }
+    });
+    a.onTopicComplete([&](uint8_t, uint16_t, uint8_t opcode, BeeBusResult result) {
+        if (opcode != BEEBUS_TOP_LIST_REQUEST) return;
+        done++;
+        last = result;
+    });
+    REQUIRE(bb_accepted(a.fetchTopics(2)));
+    CHECK(net.runUntil([&]() { return done > 0; }, 5000));
+    net.runMs(5000);   // Long enough for any request left behind to time out and go again
+
+    int once = 0;
+    int twice = 0;
+    for (int i = 0; i < 50; i++) {
+        if (reported[i] == 1) once++;
+        if (reported[i] > 1) twice++;
+    }
+    CHECK_EQ(once, 50);
+    CHECK_EQ(twice, 0);
+    CHECK_EQ(others, 0);
+    CHECK_EQ(done, 1);
+    CHECK(last == BeeBusResult::Immediate);
+    CHECK_EQ(a.discoveredCount(2), 50);
+    if (twice != 0 || done != 1) NOTE("%d entries reported more than once, %d completions", twice, done);
+}
