@@ -705,9 +705,10 @@ bool BeeBusIO::requestJoin(uint8_t srcNodeID) {
     }
 
     // Nothing is known about the line yet, so there is no telling whether the
-    // request would start in time.
+    // request would start in time. A line of whole frames (UDP) has no byte
+    // time and needs none: the request is a frame of its own.
     const bb_time_t byteUs = lineByteTimeUs();
-    if (byteUs == 0) {
+    if (byteUs == 0 && !_transport->deliversWholeFrames()) {
         return false;
     }
 

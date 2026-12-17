@@ -63,6 +63,7 @@ public:
     }
 
     bool isConnected() const override { return _udp != nullptr && _started; }
+    bool deliversWholeFrames() const override { return true; }
 
 private:
     // Drains exactly one datagram so frames never straddle the read buffer.

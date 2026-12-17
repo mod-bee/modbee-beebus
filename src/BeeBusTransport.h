@@ -47,4 +47,12 @@ public:
     // no spacing to read. The one thing that cannot be worked out from the bus
     // is therefore the one thing the transport already knows.
     virtual uint32_t bitsPerSecond() const { return 0; }
+
+    // True where every frame is handed over whole and at once: a datagram
+    // (BeeBus over UDP). Such a line has no byte time, measured or stated, and
+    // two frames sent at the same moment both arrive. A node that comes to a
+    // running ring asks to join right after a frame (requestJoin), which on a
+    // line of bytes needs the byte time to know it starts inside the gap; here
+    // it needs none.
+    virtual bool deliversWholeFrames() const { return false; }
 };
