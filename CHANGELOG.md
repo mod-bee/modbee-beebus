@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.1.9
+
+### Changed
+
+- **Licence: plain AGPL-3.0-only.** The non-commercial additional terms at the end of
+  LICENSE are removed.
+
 ## 0.1.8
 
 ### Removed
