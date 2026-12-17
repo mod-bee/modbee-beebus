@@ -160,6 +160,8 @@ public:
     }
     bool isConnected() const override { return _attached; }
     uint32_t bitsPerSecond() const override { return _medium.bitsPerSecond(); }
+    // At 0 bits per second every write arrives whole the moment it is made: UDP.
+    bool deliversWholeFrames() const override { return _medium.bitsPerSecond() == 0; }
 
     // Cuts the node off the bus in both directions without telling it: a
     // cable pulled, a board powered down.

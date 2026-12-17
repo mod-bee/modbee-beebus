@@ -348,3 +348,10 @@ BB_TEST(answer_gap_over_repeating_radio) {
     CHECK(!bare.joined || gap.repeatedOver * 10 <= bare.repeatedOver);
     CHECK(gap.members[0] == 3 && gap.members[1] == 3 && gap.members[2] == 3);
 }
+
+// BeeBus over UDP: every frame arrives whole, at once, so the line has no byte
+// time to measure. A node that starts after the ring is running (or one that
+// restarts) still asks to join and is let in.
+BB_TEST(late_node_joins_over_datagrams) {
+    lateJoiner(0, nullptr, 2000, "datagrams");
+}

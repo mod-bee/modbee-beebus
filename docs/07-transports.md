@@ -26,6 +26,7 @@ public:
     virtual size_t   write(const uint8_t* buffer, size_t length) = 0;  // One whole frame
     virtual bool     isConnected() const = 0;                      // Medium currently usable
     virtual uint32_t bitsPerSecond() const { return 0; }           // Line rate, 0 if not meaningful
+    virtual bool     deliversWholeFrames() const { return false; } // Datagrams: each frame whole, at once
 };
 ```
 
@@ -42,6 +43,15 @@ of a line a node cannot measure for itself — a fast line delivers a whole fram
 between two looks at it, leaving no spacing to read — so a transport that knows
 it should say. The interframe gap, the response window and a joining node's
 announcement are then sized from the rate rather than measured.
+
+**`deliversWholeFrames()` is true for datagrams** (both UDP transports here):
+each frame arrives whole and at once, so the line has no byte time at all, and
+two frames sent at the same moment both arrive. A node that comes to a running
+ring (or restarts in one) asks to join right after a frame it hears; on a line
+of bytes it does so only when the byte time says the request starts inside the
+gap, and on a line of whole frames it needs none. A transport for another
+datagram medium should say so too, or a node that starts after its ring will
+not get in.
 
 The caller keeps ownership of the transport, and it must outlive the
 `BeeBusAPI` instance using it.

@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.1.7
+
+### Fixed
+
+- **A node that started after its ring was running never joined over UDP.**
+  Since 0.1.5 a running ring stops inviting, and a newcomer asks to join right
+  after a frame instead; that request waited to know the line's byte time,
+  which a datagram never gives. Over UDP a controller that restarted stayed
+  out of its ring. A transport now says when it hands over whole frames
+  (`BeeBusTransport::deliversWholeFrames()`, true for both UDP transports), and
+  then the request goes without one. `late_node_joins_over_datagrams` checks it.
+
 ## 0.1.6
 
 ### Added

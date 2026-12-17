@@ -34,6 +34,7 @@ public:
     int read() override;
     size_t write(const uint8_t* buffer, size_t length) override;
     bool isConnected() const override;
+    bool deliversWholeFrames() const override { return true; }
 
     // Reason the last begin() or write() failed. Empty when no error.
     const char* lastError() const { return _lastError.c_str(); }
