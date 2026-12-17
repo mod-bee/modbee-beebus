@@ -459,7 +459,9 @@ inline const T* bb_elemAt(const void* base, uint16_t index, uint16_t stride) {
 
 // Members of BeeBusResult. A consumer mirroring the enum asserts against this,
 // so a member added on one side and not the other is a build error.
-#define BEEBUS_RESULT_COUNT 17
+#define BEEBUS_RESULT_COUNT 18
+static_assert((int)BeeBusResult::TooLarge + 1 == BEEBUS_RESULT_COUNT,
+              "BEEBUS_RESULT_COUNT names every member of BeeBusResult");
 
 // Where a request has got to, for a caller that polls rather than registering
 // a completion handler.
