@@ -715,7 +715,11 @@ bool BeeBusIO::requestJoin(uint8_t srcNodeID) {
     // is on the line before any member's gap has run out, and the rest follow
     // back to back, so no member sees the quiet it waits for until the request
     // is over. Started late, the next holder may already be talking.
-    if (silenceUs() + byteUs >= effectiveGapUs()) {
+    // On a medium that repeats frames the gap starts once the repeat is over:
+    // asked for earlier, the request is drowned by it.
+    const bb_time_t silence = silenceUs();
+    const bb_time_t answerUs = answerGapUs();
+    if (silence < answerUs || silence + byteUs >= answerUs + effectiveGapUs()) {
         return false;
     }
 
@@ -1426,7 +1430,11 @@ bool BeeBusIO::isTransmissionReady() {
         return false;
     }
 
-    return silenceUs() >= effectiveGapUs();
+    return silenceUs() >= answerGapUs() + effectiveGapUs();
+}
+
+bb_time_t BeeBusIO::answerGapUs() const {
+    return _protocol.config().answerGap * 1000;
 }
 
 // --- Statistics ---

@@ -80,6 +80,12 @@ struct SimRadio {
     // buffer loses a longer write whole: it arrives nowhere, and nothing on the
     // bus can tell why.
     uint16_t writeMaxBytes = 0;
+    // A mesh that floods: every other modem sends each packet once more, at a
+    // random moment up to this long after it ended (0: no repeat). Carrier
+    // sense does not hold a modem back for these repeats, so a packet that
+    // overlaps one on the air is lost at every receiver. Receivers drop the
+    // repeats as duplicates.
+    uint32_t repeatWithinUs = 0;
 };
 
 class SimMedium {
@@ -111,6 +117,7 @@ public:
     uint64_t busyNs = 0;            // Time the line spent carrying bytes
     uint64_t radioQueueMaxNs = 0;   // Radio: the longest a packet waited for the channel
     uint64_t writesTooLarge = 0;    // Radio: writes over the modem's writeMaxBytes, lost whole
+    uint64_t packetsRepeatedOver = 0;   // Radio: packets lost under another modem's repeat
     size_t largestWrite = 0;        // The longest single write any node made
     uint64_t airFreeNs() const { return _airFreeNs; }   // Radio: when the channel is next free
 
@@ -126,6 +133,8 @@ private:
     const SimTransport* _lastFrom = nullptr;
     uint64_t _lastEndNs = 0;
     std::vector<SimTransport*> _taps;
+    // Radio: the air time other modems' repeats take up, [start, end) in ns.
+    std::deque<std::pair<uint64_t, uint64_t>> _repeats;
 };
 
 class SimTransport : public BeeBusTransport {

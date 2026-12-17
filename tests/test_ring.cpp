@@ -260,3 +260,91 @@ BB_TEST(late_node_joins_without_solicitation_over_radio) {
     radio.backoffUs = 20000;
     lateJoiner(115200, &radio, 60000, "radio");
 }
+
+// A radio mesh that floods sends every frame again from every other modem a
+// moment after it ends. A node that answers the token at once is drowned by
+// those repeats and the pass is lost though both ends saw it go: the ring
+// limps on retries. answerGap keeps every node quiet until the repeats are
+// over, joining included. The radio is as measured on a bench of such modems
+// set to 20 ms of random wait: about 85 ms from one node's write to another's
+// serial port, 95% within 10 ms of that. What is left with the gap is the odd
+// answer that comes later than the pass timeout allows, whose retry is then
+// repeated over the next pass.
+namespace {
+
+struct RepeatRun {
+    uint64_t repeatedOver = 0;   // packets lost under a repeat, in the measured stretch
+    unsigned repeats = 0;        // frames sent again (REPEAT), in the measured stretch
+    unsigned frames = 0;
+    uint32_t rotation = 0;
+    bool joined = false;
+    uint8_t members[3] = {0, 0, 0};
+};
+
+RepeatRun repeatingRadio(bb_time_t answerGap) {
+    sim::SimRadio radio;
+    radio.airBitsPerSecond = 62500;
+    radio.delayUs = 40000;
+    radio.jitterUs = 20000;
+    radio.packetBytes = 200;
+    radio.writeMaxBytes = 200;
+    radio.overheadUs = 30000;
+    radio.backoffUs = 20000;
+    radio.repeatWithinUs = 20000;
+
+    // BB_SEED picks the run.
+    SimNetwork net(115200, getenv("BB_SEED") ? (uint64_t)atoi(getenv("BB_SEED")) : 23);
+    net.stepUs = 500;
+    net.medium.setRadio(radio);
+    BeeBusConfig config;
+    config.answerGap = answerGap;
+    BeeBusAPI& a = net.add(1, config);
+    BeeBusAPI& c = net.add(3, config);
+    RepeatRun run;
+    if (!net.formRing(600000)) return run;
+    net.runMs(30000);
+
+    // Node 2 joins between them: its request has to wait out the repeats too.
+    BeeBusAPI& b = net.add(2, config);
+    run.joined = net.runUntil([&]() {
+        return a.isMember(2) && c.isMember(2) && b.isMember(1) && b.isMember(3) && b.isConnected();
+    }, 600000);
+    if (!run.joined) return run;
+    net.runMs(30000);
+
+    run.rotation = a.getRotationTime();
+    const uint64_t before = net.medium.packetsRepeatedOver;
+    net.medium.onTransmit = [&](const sim::SimTransport*, const uint8_t* data, size_t len) {
+        const std::vector<uint8_t> body = sim::unescapeFrame(data, len);
+        if (body.size() <= BEEBUS_HDR_FLAGS) return;
+        run.frames++;
+        if (body[BEEBUS_HDR_FLAGS] & BEEBUS_HDR_REPEAT) run.repeats++;
+    };
+    net.runMs(300000);
+    net.medium.onTransmit = nullptr;
+    run.repeatedOver = net.medium.packetsRepeatedOver - before;
+    run.members[0] = a.getMemberCount();
+    run.members[1] = b.getMemberCount();
+    run.members[2] = c.getMemberCount();
+    return run;
+}
+
+} // namespace
+
+BB_TEST(answer_gap_over_repeating_radio) {
+    // Without the gap the model has to show the loss, or the test proves nothing.
+    // Without it nothing gets better, or the node does not even get in.
+    const RepeatRun bare = repeatingRadio(0);
+    NOTE("no gap: joined %d, %u frames in 300 s, rotation %u ms, %llu lost under a repeat, %u sent again",
+         bare.joined, bare.frames, (unsigned)bare.rotation, (unsigned long long)bare.repeatedOver, bare.repeats);
+    CHECK(!bare.joined || bare.repeatedOver > 20);
+
+    const RepeatRun gap = repeatingRadio(50);
+    NOTE("50 ms gap: %u frames in 300 s, rotation %u ms, %llu lost under a repeat, %u sent again",
+         gap.frames, (unsigned)gap.rotation, (unsigned long long)gap.repeatedOver, gap.repeats);
+    REQUIRE(gap.joined);
+    CHECK(gap.frames > 500);
+    CHECK(gap.repeatedOver * 200 <= gap.frames);    // at most one frame in 200
+    CHECK(!bare.joined || gap.repeatedOver * 10 <= bare.repeatedOver);
+    CHECK(gap.members[0] == 3 && gap.members[1] == 3 && gap.members[2] == 3);
+}

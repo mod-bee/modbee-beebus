@@ -12,6 +12,7 @@ This chapter is for the cases where you genuinely need to override something.
 struct BeeBusConfig {
     // Bus timing
     bb_time_t interframeGapUs     = BEEBUS_AUTO;
+    bb_time_t answerGap           = 0;
     bb_time_t initialListenPeriod = 2000;
 
     // Join and token ring
@@ -153,6 +154,29 @@ longer than the line alone accounts for:
 
 Lowering it is not useful: the measured figure is already the shortest gap this
 node can reliably observe.
+
+### `answerGap`
+
+```cpp
+config.answerGap = 50;   // ms
+```
+
+Silence every node keeps after each frame before anybody transmits, in
+milliseconds, ahead of `interframeGapUs`. Default **0**, which is right for a
+line.
+
+It is for a medium that sends every frame again by itself a moment after it
+was first carried, as a relaying radio mesh does. A node that answers the token
+at once goes on the air while that repeat does, both are lost, and the pass has
+to be retried although both ends saw it go. With the gap the holder waits until
+the repeat is over. A node asking to join waits it too, and then asks in the
+`interframeGapUs` gap as it does on a line, so it is still ahead of the holder.
+
+Set it to how long the medium takes to finish repeating a frame: its longest
+random wait before a repeat, plus the time a repeat is on the air. Too short is
+worse than none, since the answer then lands inside the repeat. Every node of a
+segment should have the same value; every timeout built on the gap allows for
+it.
 
 ### `initialListenPeriod`
 

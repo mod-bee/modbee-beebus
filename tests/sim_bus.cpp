@@ -140,8 +140,24 @@ size_t SimMedium::transmitRadio(SimTransport* from, const uint8_t* data, size_t 
         const uint64_t airEnd = air + (uint64_t)_radio.overheadUs * 1000ull + airByteNs * n;
         _airFreeNs = airEnd;
         busyNs += airEnd - air;
+        bool repeatedOver = false;
+        if (_radio.repeatWithinUs) {
+            while (!_repeats.empty() && _repeats.front().second <= air) _repeats.pop_front();
+            for (const auto& r : _repeats) {
+                if (r.first < airEnd && air < r.second) { repeatedOver = true; break; }
+            }
+            if (repeatedOver) packetsRepeatedOver++;
+            for (SimTransport* tap : _taps) {
+                if (tap == from) continue;
+                const uint64_t r = airEnd + (uint64_t)_rng.below(_radio.repeatWithinUs + 1) * 1000ull;
+                _repeats.emplace_back(r, r + (airEnd - air));
+            }
+            std::sort(_repeats.begin(), _repeats.end(),
+                      [](const std::pair<uint64_t, uint64_t>& a, const std::pair<uint64_t, uint64_t>& b) { return a.second < b.second; });
+        }
         for (SimTransport* tap : _taps) {
             if (tap == from) continue;
+            if (repeatedOver) continue;
             if (_loss > 0.0 && _rng.unit() < _loss) {   // the packet is lost at this receiver
                 framesDamaged++;
                 continue;

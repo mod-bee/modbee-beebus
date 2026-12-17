@@ -294,7 +294,9 @@ void BeeBusProtocol::loop() {
     // invited can speak without talking over anybody. Taken here rather than
     // inside the receive path, and before the clock is read again below,
     // because saying so means transmitting.
-    if (_io->takeFrameCompleted()) {
+    // On a medium that repeats frames the gap opens only once the repeat is
+    // over, so a chance taken from a frame waits here until it does.
+    if (_io->takeFrameCompleted() || _passOverUs) {
         announceIfDue();
     }
 

@@ -363,6 +363,12 @@ Consider pinning a floor for:
 A pinned value can only raise the gap: it never takes it below what the line
 itself needs.
 
+A medium that repeats every frame by itself, as a relaying radio mesh does,
+needs `answerGap` as well: silence kept after each frame until the repeat is
+over, before the gap above starts. Without it the next holder's answer goes out
+under the repeat and is lost. See
+[10 - Configuration](10-configuration.md#answergap).
+
 Everything else about timing adapts on its own. See
 [03 - How the ring works](03-how-the-ring-works.md).
 </content>
