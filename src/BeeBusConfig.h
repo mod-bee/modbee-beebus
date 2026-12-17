@@ -135,14 +135,6 @@ struct BeeBusConfig {
     uint8_t   estimatorWarmup   = BEEBUS_AUTO;
     uint8_t   retrySpreadPercent = BEEBUS_AUTO;
 
-    // --- Token share ---
-    //
-    // A hop this many times the average of the rest is visited once every that
-    // many rotations, up to the maximum, so one slow radio on a fast ring costs
-    // the ring less than it costs itself. BEEBUS_AUTO uses the built-in figure.
-    uint8_t tokenShareMinRatio = BEEBUS_AUTO;
-    uint8_t tokenShareMax      = BEEBUS_AUTO;
-
     // --- Failsafe ---
 
     // Clears I/O data belonging to a timed-out node, so a stale command cannot

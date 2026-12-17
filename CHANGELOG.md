@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.1.8
+
+### Removed
+
+- **Token sharing** (`tokenShareMinRatio`, `tokenShareMax`): a member whose hop
+  was many times the rest was given the token only every Nth rotation. Off by
+  default since 0.1.5: on a link with delay it read a ring of equal hops as
+  uneven and skipped members in turn, and with a transparent radio modem on a
+  wired line every frame of the line goes on the air anyway, so a fast wired
+  rotation would flood the radio. Every member gets the token every rotation;
+  a segment that must stay fast is a ring of its own, joined to the slow one by
+  a node in both (docs: Uneven links).
+
 ## 0.1.7
 
 ### Fixed

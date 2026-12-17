@@ -15,9 +15,11 @@ because the token always goes to the next-highest ID.
   puts it exactly where you want it in the rotation.
 - **Group by segment or by function.** 1–19 field devices, 20–39 controllers,
   40–59 supervision, 90+ gateways and diagnostics.
-- **Put a slow node where it does least harm.** BeeBus gives a node with a very
-  slow hop the token less often, but a radio node sandwiched between two fast
-  wired nodes still costs the ring two slow hops per rotation instead of one.
+- **Give slow links a ring of their own.** Every member gets the token every
+  rotation, so one radio hop paces a whole wired ring. Wired nodes on one line,
+  the radio on another, and a node in both rings that passes on what has to
+  cross. Within a ring, a radio node sandwiched between two fast wired nodes
+  costs two slow hops per rotation instead of one.
 - **Keep nodes that talk to each other adjacent** where you can. A value
   published by node 10 to node 11 goes out on the very next hop.
 - **Write the map down** and keep it with the drawings. A duplicate ID is

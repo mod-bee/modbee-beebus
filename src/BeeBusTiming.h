@@ -170,8 +170,7 @@ inline T bb_setting(T configured, T builtIn) {
 
 // Token passes a node may hear go by without one being addressed to it before
 // it concludes the ring is running without it. Evidence rather than a timeout:
-// a member is handed the token once per rotation. Comfortably more than
-// BEEBUS_TOKEN_SHARE_MAX, since a slow node is given the token less often.
+// a member is handed the token once per rotation.
 #define BEEBUS_PASSES_WITHOUT_TURN      8
 
 // Rotations a node waits after joining before emptying a store-and-forward
@@ -203,16 +202,6 @@ inline T bb_setting(T configured, T builtIn) {
 #define BEEBUS_REFERENCE_TOKEN_RECLAIM      BEEBUS_ROTATIONS_RECLAIM
 #define BEEBUS_REFERENCE_OPERATION          BEEBUS_ROTATIONS_OPERATION
 
-// Uneven token distribution: a node whose hop costs at least MIN_RATIO times
-// the average of the rest is visited every Nth rotation instead of every one,
-// capped at MAX. Off unless asked for (MAX 1): every member is handed the token
-// every rotation. On a link with delay the hop a node times from its own pass
-// is a frame out and the answer back, and the rest are not timed the same
-// way, so the ratio reads a ring whose hops all cost the same as uneven and
-// skips its members in turn. Where it is set, the cap keeps a skipped node's
-// turn well inside its own membership window.
-#define BEEBUS_TOKEN_SHARE_MIN_RATIO  4
-#define BEEBUS_TOKEN_SHARE_MAX        1
 
 // Per-hop allowance for the token-pass timeout before that peer's link has been
 // timed. A starting point only: four hops replace it.
