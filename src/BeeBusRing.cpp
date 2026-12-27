@@ -1014,12 +1014,13 @@ bb_time_t BeeBusProtocol::hiddenFrameMs() const {
     // the retry then follows the answer down a link that is already slow, a
     // second token is on it, and each pass waits behind the last. The excess
     // over the line's own byte time is that cost, zero on a wire, for a frame
-    // as long as frames now are.
+    // as long as frames now are, whoever sends them: how long the answer is
+    // the successor decides, not this node.
     if (_io == nullptr) return 0;
     const bb_time_t carried = _io->carriedByteTimeUs();
     const bb_time_t line = _io->lineByteTimeUs();
     if (carried <= line) return 0;
-    return (bb_time_t)(((uint64_t)(carried - line) * _io->frameLimit() + 999) / 1000);
+    return (bb_time_t)(((uint64_t)(carried - line) * _io->longestFrame() + 999) / 1000);
 }
 
 bb_time_t BeeBusProtocol::passAllowanceCeiling() const {

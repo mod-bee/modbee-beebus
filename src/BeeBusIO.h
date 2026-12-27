@@ -136,6 +136,12 @@ public:
     uint16_t frameLimit() const;
     uint16_t frameCap() const { return _frameCap; }
     uint16_t frameCeiling() const;
+
+    // The longest frame to allow for from anyone, in bytes on the wire: this
+    // node's own cap, or the longest heard on this segment where that is more.
+    // Each member's cap is its own, so one that only passes the token stays at
+    // the start while its neighbour sends frames many times that.
+    uint16_t longestFrame() const;
     void notePassAfterFrame(uint16_t wireLen, bool firstTime);
 
     // A frame is arriving right now: an opening flag has been seen, bytes have
@@ -199,6 +205,7 @@ private:
     uint16_t _processingWireBytes = 0;
     bb_time_t frameAirMs() const;
     uint16_t _frameCap = BEEBUS_FRAME_START_BYTES;
+    uint16_t _longestHeard = 0;   // Bytes on the wire, spoiled frames included
 
     // What the frame being built may reach. Set at the start of a build; a
     // first section too large for it is let through alone, up to the

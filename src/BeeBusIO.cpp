@@ -66,6 +66,7 @@ bool BeeBusIO::begin(BeeBusTransport* transport) {
     for (uint8_t i = 0; i < BEEBUS_BYTE_TIME_WINDOW; i++) _inFrameGapsUs[i] = 0;
     _inFrameGapNext = 0;
     _frameCap = BEEBUS_FRAME_START_BYTES;
+    _longestHeard = 0;
     for (uint8_t i = 0; i < BEEBUS_BYTE_TIME_WINDOW; i++) _byteTimeRuns[i] = 0;
 
     // Clear frame queue
@@ -1365,6 +1366,13 @@ void BeeBusIO::noteFrameByte(bb_time_t arrivedUs) {
 void BeeBusIO::noteFrameEnd(bb_time_t& spanUs, uint16_t& wireBytes) {
     spanUs = bb_elapsed(_frameFirstUs, _lastByteUs);
     wireBytes = (uint16_t)(_frameWireBytes + 2);   // And its two flags
+    // Before its CRC is looked at: a long frame spoiled by a pass given up too
+    // soon is spoiled every time until its length has counted.
+    if (wireBytes > _longestHeard) _longestHeard = wireBytes;
+    // Only a frame long enough to have come in several bursts says how far
+    // apart they are: the passes between two long ones would push that out of
+    // the window, and the next long one be taken for stopped halfway.
+    if ((uint32_t)wireBytes * 2u < longestFrame() && _frameLongestGapUs < effectiveGapUs()) return;
     _inFrameGapsUs[_inFrameGapNext] = _frameLongestGapUs;
     _inFrameGapNext = (uint8_t)((_inFrameGapNext + 1) % BEEBUS_BYTE_TIME_WINDOW);
 }
@@ -1378,6 +1386,15 @@ void BeeBusIO::setCarriedByteTimeUs(uint32_t measuredUs) {
 uint16_t BeeBusIO::frameLimit() const {
     const uint16_t ceiling = frameCeiling();
     return _frameCap < ceiling ? _frameCap : ceiling;
+}
+
+uint16_t BeeBusIO::longestFrame() const {
+    // Two frames run together by a lost flag count as one, so no more than a
+    // frame may be on this segment.
+    const uint16_t ceiling = frameCeiling();
+    const uint16_t heard = _longestHeard < ceiling ? _longestHeard : ceiling;
+    const uint16_t own = frameLimit();
+    return own > heard ? own : heard;
 }
 
 uint16_t BeeBusIO::frameCeiling() const {
@@ -1420,7 +1437,9 @@ bool BeeBusIO::receivingFrame() const {
     if (!_inFrame || _primaryRxPos <= 1) return false;
     bb_time_t quiet = effectiveGapUs();
     for (uint8_t i = 0; i < BEEBUS_BYTE_TIME_WINDOW; i++) {
-        if (_inFrameGapsUs[i] > quiet) quiet = _inFrameGapsUs[i];
+        // Twice the longest seen: a handful of gaps does not show the longest.
+        const bb_time_t burst = _inFrameGapsUs[i] * 2;
+        if (burst > quiet) quiet = burst;
     }
     return silenceUs() < quiet;
 }

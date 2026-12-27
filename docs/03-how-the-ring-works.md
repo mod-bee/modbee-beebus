@@ -321,6 +321,17 @@ much it had to say, not how slowly it answers; left in, a node carrying a
 tunnel's full frames would look like a slow link, just when it has the most to
 send.
 
+While a pass is waiting to be taken, that line time is added back where nothing
+can be heard of it. On a wire the answer's first bytes show that it is coming.
+A link that hands a frame over only once a packet of it has crossed shows
+nothing until then, so the wait allows for a frame as long as the longest heard
+on the segment, whoever sent it: the length of the answer is the successor's
+choice, and a node that only passes the token on would otherwise repeat its
+pass into the middle of a neighbour's long frame. Once the answer has begun, a
+silence inside it counts as its end only after twice the longest silence seen
+inside a long frame. On such a link a dead successor is noticed later by the
+time that one long frame takes; on a wire neither changes anything.
+
 A hop closed by a frame carrying `REPEAT` is not timed (Karn's rule again). A
 node repeats only after waiting out its own timeout, so that interval holds the
 timeout as well as the hop; timed, every lost frame would feed the estimate its

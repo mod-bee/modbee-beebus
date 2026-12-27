@@ -49,6 +49,7 @@ set(BEEBUS_TEST_NAMES
     tunnel_over_radio_clean
     tunnel_over_packet_limit
     tunnel_over_packet_limit_slow
+    bystander_waits_for_long_answers_over_radio
     lost_token_regenerated
     lost_token_regenerated_over_radio
     window_counts_spread_once

@@ -579,3 +579,62 @@ BB_TEST(tunnel_over_packet_limit_slow) {
     limited.backoffUs = 20000;
     runOverRadio(limited);
 }
+
+// A member that sends only short frames passes the token to one that answers
+// with long ones, over a radio that carries a long frame as several packets.
+// The answer's length is the sender's to choose: a pass given up after as long
+// as this node's own frames take is repeated between the packets of the answer
+// it waits for, and spoils it at every receiver. Every rotation the same, the
+// tunnel over that frame fails.
+BB_TEST(bystander_waits_for_long_answers_over_radio) {
+    unsigned given = 0, longFrames = 0;
+    for (uint64_t seed = 1; seed <= 6; seed++) {
+        SimNetwork net(1200, seed);
+        net.stepUs = 500;
+        sim::SimRadio radio;
+        radio.airBitsPerSecond = 1200;
+        BeeBusAPI& gw = net.add(1);
+        net.add(2);
+        BeeBusAPI& plc = net.add(3);
+        REQUIRE(net.formRing(600000));
+        // Formed as a wire and moved apart little by little, so that one token
+        // goes round and what is counted is this fault alone.
+        for (radio.delayUs = 10000; radio.delayUs < 300000; radio.delayUs += radio.delayUs / 4) {
+            net.medium.setRadio(radio);
+            net.runMs(10000);
+        }
+        radio.jitterUs = 100000;
+        net.medium.setRadio(radio);
+        net.runMs(60000);
+
+        Acceptor accept;
+        accept.install(plc);
+        const int h = gw.tunnelOpen(3, 1);
+        REQUIRE(h >= 0);
+        REQUIRE(net.runUntil([&]() { return stateIs(gw, h, BeeBusTunnelState::Open); }, 300000));
+
+        // Passes the bystander gave up on and sent again, once long frames are
+        // about; nothing is lost here, so each was given up too soon.
+        unsigned longHere = 0, givenHere = 0;
+        net.medium.onTransmit = [&](const sim::SimTransport* from, const uint8_t* data, size_t len) {
+            const std::vector<uint8_t> body = sim::unescapeFrame(data, len);
+            if (body.size() <= BEEBUS_HDR_FLAGS) return;
+            if (from == &net.transport(2) && len > radio.packetBytes) longHere++;
+            if (from == &net.transport(1) && longHere > 2 && (body[BEEBUS_HDR_FLAGS] & BEEBUS_HDR_REPEAT)) givenHere++;
+        };
+        StreamPump down(plc, accept.handle, gw, h, 24 * 1024, 43);
+        net.onStep = [&]() { down.pump(); };
+        const uint64_t t0 = net.nowMs();
+        CHECK(net.runUntil([&]() { return down.done(); }, 1800000));
+        net.onStep = nullptr;
+        net.medium.onTransmit = nullptr;
+        CHECK(down.intact());
+        NOTE("seed %u: 24 KB in %.1f s, %u frames of more than a packet, %u passes given up by the bystander, %u resends",
+             (unsigned)seed, (net.nowMs() - t0) / 1000.0, longHere, givenHere, (unsigned)plc.tunnelRetransmissions());
+        given += givenHere;
+        longFrames += longHere;
+    }
+    NOTE("%u passes given up around %u long frames", given, longFrames);
+    CHECK(longFrames > 60);
+    CHECK(given * 20 <= longFrames);
+}

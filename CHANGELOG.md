@@ -1,5 +1,32 @@
 # Changelog
 
+## 0.1.10
+
+### Fixed
+
+- **A pass was repeated into the middle of a neighbour's long frame.** On a link
+  that carries a long frame as several packets and is slower than its serial
+  side shows, a node allowed for an answer as long as its *own* frames. One that
+  only passed the token on gave its neighbour's 1 KB frame the time of a
+  128-byte one, sent the pass again between two packets of it and spoiled it at
+  every receiver, rotation after rotation, until the tunnel over it failed. The
+  wait now allows for the longest frame heard on the segment, and a pause
+  between two packets no longer looks like the end of the frame.
+  `bystander_waits_for_long_answers_over_radio` checks it: 28 passes given up
+  around 161 long frames before, none now. Nothing changes on a wire; on such a
+  slow link a dead node is noticed later by up to one long frame's time.
+- A topic a peer announces with `registerTopicWith` settles a subscription it
+  refused while the topic was missing.
+- A topic list longer than a page is walked once.
+- `BEEBUS_RESULT_COUNT` counts `TooLarge`.
+
+## 0.1.9
+
+### Changed
+
+- **Licence: plain AGPL-3.0-only.** The non-commercial additional terms at the end of
+  LICENSE are removed.
+
 ## 0.1.8
 
 ### Removed
