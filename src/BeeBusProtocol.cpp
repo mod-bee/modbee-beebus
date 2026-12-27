@@ -658,6 +658,10 @@ void BeeBusProtocol::loop() {
             if (freshTurn) {
                 _passFrameLen = _io->lastTxWireLen();
                 _passRetried = false;
+                if (_turnedBack) _secondTokenSigns = (uint8_t)(_secondTokenSigns < 0xF0 ? _secondTokenSigns + 2 : 0xF0);
+                else if (_secondTokenSigns > 0) _secondTokenSigns--;
+                _turnedBack = false;
+                _turnsRound = 0;
             }
 
             if (nextNodeID == _nodeID) {

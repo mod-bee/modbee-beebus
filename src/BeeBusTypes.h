@@ -301,6 +301,11 @@ struct BeeBusHeader {
 // enough that the memory expires well inside a rotation.
 #define BEEBUS_TURN_HISTORY          8
 
+// Signs of a second token before the lowest member lets one go
+// (BeeBusProtocol::dropSecondToken): two for each of its turns before which the
+// members spoke out of order, less one for each before which they did not.
+#define BEEBUS_SECOND_TOKEN_SIGNS    4
+
 // Bytes a control frame occupies on the wire, rounded up for escaping. Used to
 // price a solicitation and its answer against the measured line rate, so the
 // response window is never shorter than the frames it is waiting for.

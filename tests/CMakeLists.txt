@@ -59,6 +59,7 @@ set(BEEBUS_TEST_NAMES
     late_node_joins_without_solicitation_over_radio
     answer_gap_over_repeating_radio
     late_node_joins_over_datagrams
+    second_token_let_go_over_radio
 )
 foreach(name IN LISTS BEEBUS_TEST_NAMES)
     add_test(NAME ${name} COMMAND beebus_tests ${name})

@@ -74,7 +74,8 @@ the token afresh, and stays the same across retransmissions. It answers a
 question the successor cannot otherwise answer: *is this a new turn, or a second
 copy of the one I already took?*
 
-Acting on a duplicate would hand out a token that is already elsewhere in the
+A frame marked `REPEAT` counts as such a copy for a whole rotation, an unmarked
+one for about a hop. Acting on a duplicate would hand out a token that is already elsewhere in the
 ring. The `REPEAT` bit is set alongside it, so a retransmission is also
 distinguishable from a duplicate created by the medium.
 
@@ -123,6 +124,16 @@ it can arrive after the token has moved on. It says nothing about a second
 token. For the same reason a repeat never confirms that a pass of ours was
 taken, unless it is addressed to us. The other token is demonstrably circulating; ours is the
 expendable one. IEEE 802.4 resolves it the same way.
+
+Over a link with delay that rarely happens: a node holds a token for a moment,
+and the other one is always in the air. So the lowest-numbered member also
+watches the order of the turns. Between its pass and its next turn the members
+speak once each, in ring order; a frame it misses leaves a gap in that order but
+never turns it round. A member that speaks after one that comes later in the
+ring was given another token. Seen again and again, the lowest member lets the
+next token handed to it go. Whoever passed it hears the other token move on,
+which confirms the pass; hearing nothing, it repeats the pass, and that one is
+taken.
 
 ## Joining: gap solicitation
 

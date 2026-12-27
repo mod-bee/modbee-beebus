@@ -1,5 +1,21 @@
 # Changelog
 
+## 0.1.11
+
+### Fixed
+
+- **Two tokens went round for good over a radio.** They arise while a ring
+  forms over a link with delay, or when an answer comes a moment after its pass
+  was repeated, and the rule that ends it (a node that hears another pass while
+  it holds a token drops its own) never applied there, since a node holds a
+  token for a moment. Each pass then waits behind the other token's frames. The
+  lowest member now sees it from the order of the turns and lets one go.
+  `second_token_let_go_over_radio` checks it: 5 of 16 rings at 9600 baud and
+  50 ms had more than one token after ten minutes, now 1.
+- A frame marked as a repeated pass is recognised as one for a whole rotation.
+  A copy that arrived a little more than a hop late was taken for a new turn and
+  made the second token in the first place.
+
 ## 0.1.10
 
 ### Fixed

@@ -118,6 +118,7 @@ void BeeBusProtocol::observeFrame(const BeeBusHeader& header, bb_time_t airMs, u
     // token went nowhere. Unconfirmed, the pass is retried, which costs a frame
     // when the turn was in fact new; confirmed wrongly, the token is lost.
     _lastFrameFreshTurn = freshPass && !header.has(BEEBUS_HDR_REPEAT);
+    if (_lastFrameFreshTurn && isMember(src)) noteTurnOrder(src);
 
     if (next != 0 && next != src) {
         noteTurnSeen(src, header.has(BEEBUS_HDR_TURN));
@@ -558,6 +559,45 @@ void BeeBusProtocol::handleTokenReceived(uint8_t fromNodeID, bool addressedToUs)
     }
 }
 
+void BeeBusProtocol::noteTurnOrder(uint8_t src) {
+    // How many members the token meets after us before it is with src: 1 for
+    // our successor.
+    uint8_t round = 1;
+    for (uint8_t i = 0; i < _ringMemberCount; i++) {
+        const uint8_t id = _ringMembers[i];
+        if (id != 0 && (uint8_t)(id - _nodeID - 1u) < (uint8_t)(src - _nodeID - 1u)) round++;
+    }
+    if (round <= _turnsRound) _turnedBack = true;
+    _turnsRound = round;
+}
+
+bool BeeBusProtocol::dropSecondToken(uint8_t fromNodeID) {
+    // A node that hears another pass while it holds a token drops its own, and
+    // on a wire that ends it. Over a link with delay it never does: a node has
+    // the token for a moment and the other one is always in the air, so both
+    // went round for good, each pass waiting behind the other's frames.
+    //
+    // Only the lowest member acts, as with a token that is lost, so two nodes
+    // never each let one go; only when it is seen again and again (two tokens
+    // show it every second turn or so), since a link that reorders frames may
+    // show it once; and only while waiting for its
+    // turn. The node that passed it here hears the other token go on, which
+    // confirms its pass. If it hears nothing it repeats the pass, and with its
+    // turn forgotten here that one is taken.
+    if (!_turnedBack || _secondTokenSigns < BEEBUS_SECOND_TOKEN_SIGNS || _state != BeeBusState::Member ||
+        _tokenReceivedForUs || !isLowestMemberID()) {
+        return false;
+    }
+    BEEBUS_DEBUG_PROTOCOL("TOKEN: a second one is going round, letting go the one from Node %d", fromNodeID);
+    reportError(BeeBusError::DuplicateToken, "Two tokens going round, letting go one");
+    _secondTokenSigns = 0;
+    _turnedBack = false;
+    _turnsRound = 0;
+    forgetTurn(fromNodeID);
+    discardTimingSample();
+    return true;
+}
+
 bool BeeBusProtocol::isRepeatedTurn(const BeeBusHeader& header) {
     const uint16_t stamp = (uint16_t)(((uint16_t)header.srcNodeID << 1) |
                                       (header.has(BEEBUS_HDR_TURN) ? 1u : 0u));
@@ -584,6 +624,12 @@ bool BeeBusProtocol::isRepeatedTurn(const BeeBusHeader& header) {
         const bb_time_t margin = _observedHop.isReady() ? _observedHop.smoothed()
                                                         : rotation / 2;
         const bb_time_t bound = span > margin ? span - margin : rotation;
+        // One that says it is a repeat is a copy for a whole rotation. Its
+        // sender waited out a timeout before sending it and the link then
+        // delayed it, which together outlast a hop now and then: a copy that
+        // came a moment too late was taken for a turn, and a second token went
+        // round with the first.
+        if (header.has(BEEBUS_HDR_REPEAT) && recent < rotation) recent = rotation;
         if (recent > bound) recent = bound;
     }
 

@@ -298,7 +298,9 @@ void BeeBusIO::handleControlFrame(const BeeBusHeader& header) {
         // not hear us take it. Acting on it would hand out a token already
         // elsewhere in the ring and time a rotation as the retry interval.
         const bool repeated = _protocol.isRepeatedTurn(header);
-        if (!repeated || _protocol.noteRepeatedTurn(header.srcNodeID)) {
+        if (!repeated && _protocol.dropSecondToken(header.srcNodeID)) {
+            // Another token is going round, and this one ends here.
+        } else if (!repeated || _protocol.noteRepeatedTurn(header.srcNodeID)) {
             _protocol.handleTokenReceived(header.srcNodeID, true);
             _protocol.setTokenReceivedForUs();
         }

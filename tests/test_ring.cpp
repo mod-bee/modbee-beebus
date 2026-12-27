@@ -355,3 +355,43 @@ BB_TEST(answer_gap_over_repeating_radio) {
 BB_TEST(late_node_joins_over_datagrams) {
     lateJoiner(0, nullptr, 2000, "datagrams");
 }
+
+// A second token. While a ring forms over a link with delay, and when a pass is
+// repeated because its answer came a moment late, two tokens can go round. A
+// node that hears another pass while it holds one drops its own, but over a
+// radio it holds one for a moment and the other is always in the air: both went
+// round for good. Now the lowest member sees it from the order of the turns.
+BB_TEST(second_token_let_go_over_radio) {
+    unsigned after = 0, rings = 0;
+    for (uint64_t seed = 1; seed <= 16; seed++) {
+        SimNetwork net(9600, seed);
+        net.stepUs = 500;
+        sim::SimRadio radio;
+        radio.airBitsPerSecond = 9600;
+        radio.delayUs = 50000;
+        radio.jitterUs = 20000;
+        net.medium.setRadio(radio);
+        for (uint8_t id = 1; id <= 4; id++) net.add(id);
+        REQUIRE(net.formRing(600000));
+        net.runMs(540000);
+        // A minute of turns: with one token each is taken by the member the
+        // one before it named.
+        unsigned turns = 0, out = 0;
+        uint8_t named = 0;
+        net.medium.onTransmit = [&](const sim::SimTransport*, const uint8_t* data, size_t len) {
+            const std::vector<uint8_t> body = sim::unescapeFrame(data, len);
+            if (body.size() <= BEEBUS_HDR_FLAGS || (body[BEEBUS_HDR_FLAGS] & BEEBUS_HDR_REPEAT)) return;
+            turns++;
+            if (named != 0 && body[BEEBUS_HDR_SRC] != named) out++;
+            named = body[BEEBUS_HDR_SRC + 1];
+        };
+        net.runMs(60000);
+        net.medium.onTransmit = nullptr;
+        CHECK(turns > 300);
+        for (size_t i = 0; i < net.size(); i++) CHECK_EQ((unsigned)net.node(i).getMemberCount(), 4u);
+        rings++;
+        if (out * 10 > turns) after++;
+    }
+    NOTE("%u of %u rings with more than one token after ten minutes", after, rings);
+    CHECK(after <= 2);
+}

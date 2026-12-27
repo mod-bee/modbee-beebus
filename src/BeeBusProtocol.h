@@ -209,6 +209,10 @@ public:
         return false;
     }
 
+    // Whether the turn just handed to us is of a second token, to be let go
+    // (noteTurnOrder). True: it has been, and nothing more is to be done.
+    bool dropSecondToken(uint8_t fromNodeID);
+
     // Forgets the last turn taken from a node, so one that restarts is not
     // mistaken for one retransmitting.
     void forgetTurn(uint8_t nodeID) {
@@ -796,6 +800,16 @@ private:
     void updateCarriedByteTime();
     uint8_t _turnSuccessor = 0;      // Where this turn's pass goes, once decided
     bool _passRetried = false;       // The pending pass has needed a retry
+
+    // Two tokens, seen from the order of the turns. Between a pass of ours and
+    // our next turn the members speak once each, in the order of the ring: a
+    // frame not heard leaves a gap in it and never turns it round, so a turn of
+    // a member that comes before the last one heard was taken with another
+    // token.
+    void noteTurnOrder(uint8_t src);
+    uint8_t _turnsRound = 0;         // How far round the ring the last turn since our pass was
+    bool _turnedBack = false;        // One since our pass was out of that order
+    uint8_t _secondTokenSigns = 0;   // Two more for a turn of ours with such a one before it, one less without
 
     // Cleared only by a token-pass retry. The observed estimate keeps rotations
     // lengthened by a membership change or reclaim, which are the ring running
