@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.1.14
+
+### Fixed
+
+- Subscriptions held back for peers that are not in the ring are gone through
+  again only when the ring changes, not on every `loop()`.
+
 ## 0.1.13
 
 ### Fixed

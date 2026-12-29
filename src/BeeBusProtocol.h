@@ -684,6 +684,8 @@ private:
     // Subscriptions waiting for room in the operation queue, as
     // (nodeID << 16) | topicID. At most one per remote topic.
     BeeBusList<uint32_t> _deferredSubs;
+    bool _deferredWait = false;                  // All of them for peers not in the ring
+    uint8_t _deferredRing = 0;                   // _ringVersion that was found under
 
     // Rotations since joining, for the store-and-forward settle gate.
     uint8_t _rotationsSinceJoin;

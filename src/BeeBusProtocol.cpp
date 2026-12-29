@@ -196,6 +196,7 @@ void BeeBusProtocol::adoptApplication(BeeBusProtocol& from) {
     _dataMap = std::move(from._dataMap);
     _topicMap = std::move(from._topicMap);
     _deferredSubs = std::move(from._deferredSubs);
+    _deferredWait = false;
     _served = std::move(from._served);
     _bindings = std::move(from._bindings);
     _topicResultHandler = std::move(from._topicResultHandler);
