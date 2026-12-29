@@ -126,6 +126,7 @@ bool BeeBusProtocol::begin(uint8_t nodeID, BeeBusTransport* transport, const Bee
     // A node is always a member of its own ring.
     _ringMembers[0] = _nodeID;
     _ringMemberCount = 1;
+    _ringVersion++;
 
     const bb_time_t now = bb_millis();
     noteHeardFrom(_nodeID);
@@ -207,6 +208,7 @@ void BeeBusProtocol::adoptApplication(BeeBusProtocol& from) {
         _bindings[i].flags = 0;
         _bindings[i].state = BeeBusBindState::Offline;
     }
+    _bindRing = (uint8_t)(_ringVersion - 1);   // All of them looked at once
 
     _errorHandler = from._errorHandler;
     _memberJoinedHandler = std::move(from._memberJoinedHandler);

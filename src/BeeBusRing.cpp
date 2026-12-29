@@ -367,6 +367,7 @@ void BeeBusProtocol::admitMember(uint8_t nodeID) {
     }
 
     _ringMembers[_ringMemberCount++] = nodeID;
+    _ringVersion++;
     _passesWithoutTurn = 0;
 
     // A peer that has come back has lost whatever subscriber list it had, so
@@ -420,6 +421,7 @@ void BeeBusProtocol::handleMemberLeft(uint8_t nodeID, uint8_t fromNodeID) {
         _ringMembers[i] = _ringMembers[i + 1];
     }
     _ringMemberCount--;
+    _ringVersion++;
     _passesWithoutTurn = 0;
 
     // Alone now: the rotation measured describes a ring that is gone, and on

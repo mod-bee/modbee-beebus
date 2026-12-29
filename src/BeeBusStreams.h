@@ -225,6 +225,15 @@ struct BeeBusBinding {
     uint8_t flags = 0;
 };
 
+// A loop() compares this many bound variables, more of a table so long that all
+// of it would take more than BEEBUS_BIND_LOOPS calls.
+#ifndef BEEBUS_BIND_SLICE
+#define BEEBUS_BIND_SLICE 8
+#endif
+#ifndef BEEBUS_BIND_LOOPS
+#define BEEBUS_BIND_LOOPS 32
+#endif
+
 #define BEEBUS_BIND_F_VALUE        0x01   // The shadow holds a value from the owner
 #define BEEBUS_BIND_F_ACKED        0x04   // The owner has the pending change
 #define BEEBUS_BIND_F_RESEND       0x08   // The change is to be (re)sent

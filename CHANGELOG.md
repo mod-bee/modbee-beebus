@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.1.13
+
+### Fixed
+
+- A node with many bound variables compared all of them on every `loop()`, with
+  a search and a membership lookup for each: a hundred of them took a third of a
+  small CPU core. A `loop()` now compares a slice, eight of them or a 32nd of a
+  longer table (`BEEBUS_BIND_SLICE`, `BEEBUS_BIND_LOOPS`), and all of them at once
+  only when the ring's members have changed. `bindChanged()` sends at once, as
+  before.
+
 ## 0.1.12
 
 ### Fixed

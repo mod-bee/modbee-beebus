@@ -1,5 +1,6 @@
 #include "BeeBusGlobal.h"
 #include "BeeBusNoExcept.h"
+#include <algorithm>
 
 // Layer 3: serve / bind, built only from the layer 2 primitives. A served
 // topic is a writable topic whose writes are decided by its owner and answered
@@ -117,6 +118,7 @@ bool BeeBusProtocol::bind(uint8_t ownerID, uint16_t topicID, uint8_t type, void*
     bound.synced = loadBound(bound);
     bound.state = isMember(ownerID) ? BeeBusBindState::Syncing : BeeBusBindState::Offline;
     bound.flags = BEEBUS_BIND_F_EVENT;
+    _bindEvents = true;
     _bindings.insertAt(bindingLowerBound(bound.key), bound);
 
     // The subscription, on the terms asked: RELIABLE carries every change.
@@ -177,6 +179,7 @@ void BeeBusProtocol::setBindState(BeeBusBinding& bound, BeeBusBindState state) {
     // Raised from serviceBindings(), outside every walk of the table: the
     // handler is application code and may bind or unbind.
     bound.flags = (uint8_t)(bound.flags | BEEBUS_BIND_F_EVENT);
+    _bindEvents = true;
 }
 
 void BeeBusProtocol::copyShadow(BeeBusBinding& bound) {
@@ -290,30 +293,50 @@ void BeeBusProtocol::bindWriteCompleted(void* ctx, uint8_t nodeID, uint16_t topi
 
 void BeeBusProtocol::bindChanged(uint8_t ownerID, uint16_t topicID) {
     BeeBusBinding* bound = binding(ownerID, topicID);
-    if (!bound || (bound->flags & BEEBUS_BIND_F_VALUE) == 0) return;
-    if (bound->state == BeeBusBindState::Offline || bound->state == BeeBusBindState::Syncing) return;
+    if (bound) compareBound(*bound);
+}
 
-    const BeeBusScalar now = loadBound(*bound);
-    const bool pending = bound->state == BeeBusBindState::Pending;
-    if (pending ? bb_scalarEqual(now, bound->requested) : bb_scalarEqual(now, bound->synced)) {
+void BeeBusProtocol::compareBound(BeeBusBinding& bound) {
+    if ((bound.flags & BEEBUS_BIND_F_VALUE) == 0) return;
+    if (bound.state == BeeBusBindState::Offline || bound.state == BeeBusBindState::Syncing) return;
+
+    const BeeBusScalar now = loadBound(bound);
+    const bool pending = bound.state == BeeBusBindState::Pending;
+    if (pending ? bb_scalarEqual(now, bound.requested) : bb_scalarEqual(now, bound.synced)) {
         return;
     }
-    bound->requested = bb_topicTypeIsString(bound->type) ? now : bb_scalarLoad(bound->type, bound->var);
-    bound->flags = (uint8_t)(bound->flags | BEEBUS_BIND_F_RESEND);
-    setBindState(*bound, BeeBusBindState::Pending);
-    sendBindChange(*bound);
+    bound.requested = bb_topicTypeIsString(bound.type) ? now : bb_scalarLoad(bound.type, bound.var);
+    bound.flags = (uint8_t)(bound.flags | BEEBUS_BIND_F_RESEND);
+    setBindState(bound, BeeBusBindState::Pending);
+    sendBindChange(bound);
 }
 
 void BeeBusProtocol::serviceBindings() {
     if (_bindings.empty()) return;
 
-    for (size_t i = 0; i < _bindings.size(); i++) {
-        BeeBusBinding& bound = _bindings[i];
+    // A slice of the table on each loop(), as with the topics served: walked
+    // whole, a long table alone keeps a small CPU busy. All of it is seen
+    // within BEEBUS_BIND_LOOPS calls, and at once when the ring has changed.
+    const size_t count = _bindings.size();
+    size_t left = std::max<size_t>(BEEBUS_BIND_SLICE,
+                                   (count + BEEBUS_BIND_LOOPS - 1) / BEEBUS_BIND_LOOPS);
+    if (left > count || _bindRing != _ringVersion) left = count;
+    _bindRing = _ringVersion;
+
+    uint8_t lastOwner = 0;   // The table is sorted by owner: asked about once
+    bool member = false;
+    for (; left > 0; left--) {
+        if (_bindCursor >= _bindings.size()) _bindCursor = 0;
+        BeeBusBinding& bound = _bindings[_bindCursor++];
         const uint8_t ownerID = (uint8_t)(bound.key >> 16);
+        if (ownerID != lastOwner) {
+            lastOwner = ownerID;
+            member = isMember(ownerID);
+        }
 
         // Gone: the variable takes the owner's last value, and nothing is
         // compared until a new one arrives.
-        if (!isMember(ownerID)) {
+        if (!member) {
             if (bound.state != BeeBusBindState::Offline) {
                 if (bound.state == BeeBusBindState::Pending && (bound.flags & BEEBUS_BIND_F_VALUE)) {
                     copyShadow(bound);
@@ -331,8 +354,11 @@ void BeeBusProtocol::serviceBindings() {
             sendBindChange(bound);
             continue;
         }
-        bindChanged(ownerID, (uint16_t)(bound.key & 0xFFFF));
+        compareBound(bound);
     }
+
+    if (!_bindEvents) return;
+    _bindEvents = false;
 
     // The state changes, each raised once, outside the walks above.
     if (!_bindStateHandler) {

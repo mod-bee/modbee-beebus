@@ -640,6 +640,7 @@ private:
 
     uint8_t _ringMembers[BEEBUS_MAX_KNOWN_NODES];
     uint8_t _ringMemberCount;
+    uint8_t _ringVersion = 0;                    // Counts the changes of the members
 
     // When each node ID was last heard from, member or not, indexed by ID.
     bb_time_t _lastHeardFrom[256];
@@ -695,6 +696,9 @@ private:
     BeeBusList<BeeBusPendingResult> _results;    // Writes waiting for a decision
     BeeBusList<BeeBusServed> _served;            // Sorted by topic ID
     BeeBusList<BeeBusBinding> _bindings;         // Sorted by key
+    size_t _bindCursor = 0;                      // Where the next slice of them begins
+    uint8_t _bindRing = 0;                       // _ringVersion they were last looked at under
+    bool _bindEvents = false;                    // One of them has a state not yet raised
     BeeBusList<BeeBusResultRecord> _resultRecords;   // Writes of ours with a result
     BeeBusList<BeeBusSentResult> _sentResults;       // Decisions we sent, as owner
     // Asks a write's owner again for its decision, under the same request ID.
@@ -719,6 +723,7 @@ private:
 
     // Changes of bound variables, owner arrivals and departures, every loop().
     void serviceBindings();
+    void compareBound(BeeBusBinding& bound);
 
     // The bind with this key, or the index it would go at.
     size_t bindingLowerBound(uint32_t key) const;
