@@ -422,7 +422,6 @@ agree.**
 | `BEEBUS_ROTATIONS_BULK_HOLD` / `_MAX` | 16 / 64 | `BeeBusTiming.h` |
 | `BEEBUS_FRAME_START_BYTES` | 128 | `BeeBusTiming.h` |
 | `BEEBUS_TOPIC_SCAN_PER_LOOP` | 32 | `BeeBusTopicMap.h` |
-| `BEEBUS_TOPIC_WALK_PER_LOOP` | 1024 | `BeeBusTopicMap.h` |
 | `BEEBUS_TOPIC_FLUSH_PER_TURN` | 4 | `BeeBusTopicTypes.h` |
 | `BEEBUS_TOPIC_BUFFER_MAX` | 127 | `BeeBusTopicMap.h` |
 | `BEEBUS_TOPIC_LIST_PAGE_BYTES` | 200 | `BeeBusTopicTypes.h` |

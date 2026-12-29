@@ -29,13 +29,9 @@
 #define BEEBUS_TOPIC_BUFFER_MAX    127
 
 // Local topics examined per loop(): those with a subscriber or a buffer (a
-// topic nobody listens to is passed over without counting). The cursor wraps,
+// topic nobody listens to is not looked at). The cursor wraps,
 // so every listened-to topic is examined every listened / this calls.
 #define BEEBUS_TOPIC_SCAN_PER_LOOP 32
-
-// The most topics one loop() steps over, listened to or not: the bound on a
-// loop's work when few of a large map have subscribers.
-#define BEEBUS_TOPIC_WALK_PER_LOOP 1024
 
 #if BEEBUS_TOPIC_NAMES
 // Glob match: `*` is any run of characters, `?` exactly one. Topic names are
@@ -386,7 +382,9 @@ private:
     void dropParkedSlots(uint8_t nodeID, uint16_t onlyId, bool anyId);
 
     uint16_t _slotFree;          // Free-list head
-    uint16_t _scanCursor;
+    uint16_t _scanCursor;        // Into _active
+    BeeBusList<uint16_t> _active;   // The local topics with a subscriber or a buffer, by index
+    bool _activeStale = true;    // To be listed again before the next scan
     uint16_t _subscribedTopics;  // Local topics with at least one subscriber
 
     // A store-and-forward ring, sized once when the topic opts in so a push

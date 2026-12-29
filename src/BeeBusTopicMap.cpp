@@ -76,6 +76,8 @@ void BeeBusTopicMap::clearAll() {
     _due.clear();
     _slotFree = BEEBUS_TOPIC_NONE;
     _scanCursor = 0;
+    _active.clear();
+    _activeStale = true;
     _subscribedTopics = 0;
 #if BEEBUS_TOPIC_NAMES
     for (size_t i = 0; i < _discovered.size(); i++) delete[] _discovered[i].topic.name;
@@ -136,6 +138,7 @@ bool BeeBusTopicMap::addLocal(uint16_t id, uint8_t type, void* variable, bool wr
         ::operator delete(topic.lastText);
         return false;
     }
+    _activeStale = true;   // Its index, and every one behind it
 
     // Back under an id it had before: its subscribers are still subscribed.
     for (size_t p = 0; p < _parked.size(); p++) {
@@ -234,6 +237,7 @@ bool BeeBusTopicMap::removeLocal(uint16_t id) {
 
     // The cursor indexes the list, so an erase below it would skip a topic.
     _scanCursor = 0;
+    _activeStale = true;
     return true;
 }
 
@@ -501,6 +505,7 @@ void BeeBusTopicMap::detachSlot(BeeBusLocalTopic& topic, uint16_t slotIndex) {
         _slots[prev].next = _slots[at].next;
     }
     topic.subCount--;
+    _activeStale = true;
 
     // The index goes back on the free list and may be handed to another topic;
     // freeSlot() clears what it held, the text version included.
@@ -527,6 +532,7 @@ uint16_t BeeBusTopicMap::slotFor(uint16_t topicIndex, uint8_t nodeID, bool creat
     _slots[slot].next = topic.subHead;
     topic.subHead = slot;
     topic.subCount++;
+    _activeStale = true;
     return slot;
 }
 
@@ -867,37 +873,42 @@ void BeeBusTopicMap::scanDue(bb_time_t now) {
     _due.clear();
     if (_local.empty()) return;
 
-    // THE BUDGET COUNTS ONLY TOPICS SOMEONE LISTENS TO. A scalar topic with no
-    // subscriber and no buffer has nothing to be due for: it is brought up to
-    // date and passed over without spending the budget. Counting it made the
-    // sweep as long as the whole map -- a PLC serving 2553 topics to a panel
-    // subscribed to 536 of them saw a change up to 80 loops late, 4 s at a
-    // 50 ms scan. The walk is still bounded, so one loop never costs more than
-    // BEEBUS_TOPIC_WALK_PER_LOOP cheap checks.
-    size_t examine = _local.size() < BEEBUS_TOPIC_SCAN_PER_LOOP
-                         ? _local.size()
+    // ONLY TOPICS SOMEONE LISTENS TO are looked at: one with no subscriber and
+    // no buffer has nothing to be due for. Counting those made the sweep as
+    // long as the whole map -- a PLC serving 2553 topics to a panel subscribed
+    // to 536 of them saw a change up to 80 loops late -- and passing over them
+    // on every loop() took a small CPU most of a millisecond each time. So they
+    // are listed, and listed again when one is added, removed, subscribed,
+    // unsubscribed or buffered.
+    if (_activeStale) {
+        size_t listed = 0;
+        for (size_t i = 0; i < _local.size(); i++) {
+            if (_local[i].subHead != BEEBUS_TOPIC_NONE || _local[i].bufferDepth != 0) listed++;
+        }
+        _active.clear();
+        if (listed > 0 && !growFor(_active, listed)) return;   // No memory now: tried again
+        for (size_t i = 0; i < _local.size(); i++) {
+            if (_local[i].subHead != BEEBUS_TOPIC_NONE || _local[i].bufferDepth != 0) {
+                _active.push_back((uint16_t)i);
+            }
+        }
+        _activeStale = false;
+    }
+
+    size_t examine = _active.size() < BEEBUS_TOPIC_SCAN_PER_LOOP
+                         ? _active.size()
                          : (size_t)BEEBUS_TOPIC_SCAN_PER_LOOP;
-    size_t walk = _local.size() < BEEBUS_TOPIC_WALK_PER_LOOP
-                      ? _local.size()
-                      : (size_t)BEEBUS_TOPIC_WALK_PER_LOOP;
-    while (examine > 0 && walk-- > 0) {
-        if (_scanCursor >= _local.size()) _scanCursor = 0;
-        const uint16_t index = _scanCursor++;
+    for (; examine > 0; examine--) {
+        if (_scanCursor >= _active.size()) _scanCursor = 0;
+        const uint16_t index = _active[_scanCursor++];
 
         if (bb_topicTypeIsString(_local[index].last.type)) {
-            examine--;
             scanStringTopic(index, now);
             continue;
         }
 
         BeeBusLocalTopic& topic = _local[index];
         const BeeBusScalar current = bb_scalarLoad(topic.last.type, topic.var);
-
-        if (topic.subHead == BEEBUS_TOPIC_NONE && topic.bufferDepth == 0) {
-            topic.last = current;
-            continue;
-        }
-        examine--;
 
         if (topic.bufferDepth != 0) {
             // A buffered topic records every change into its ring and is
@@ -938,6 +949,7 @@ bool BeeBusTopicMap::setBuffer(uint16_t id, uint8_t depth) {
             _rings.eraseAt(at);
         }
         _local[index].bufferDepth = 0;
+        _activeStale = true;
         _local[index].flags = (uint8_t)(_local[index].flags & ~BEEBUS_TOPIC_F_BUFFERED);
         return true;
     }
@@ -976,7 +988,14 @@ bool BeeBusTopicMap::setBuffer(uint16_t id, uint8_t depth) {
     ring->depth = depth;
     ring->dropped = 0;
 
+    // From its value now: a topic nobody listened to was not looked at.
+    if (_local[index].bufferDepth == 0) {
+        BeeBusLocalTopic& topic = _local[index];
+        if (!isText) topic.last = bb_scalarLoad(topic.last.type, topic.var);
+        else if (topic.var && topic.lastText) takeText(topic);
+    }
     _local[index].bufferDepth = depth;
+    _activeStale = true;
     _local[index].flags = (uint8_t)(_local[index].flags | BEEBUS_TOPIC_F_BUFFERED);
     return true;
 }

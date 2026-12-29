@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.1.15
+
+### Fixed
+
+- A node serving many topics went through all of them on every `loop()`, also
+  those nobody subscribes to: with 500 of them most of a millisecond each time
+  on a small CPU. The ones with a subscriber or a buffer are listed now, and
+  only those are looked at. `BEEBUS_TOPIC_WALK_PER_LOOP` is gone with the walk.
+
 ## 0.1.14
 
 ### Fixed
