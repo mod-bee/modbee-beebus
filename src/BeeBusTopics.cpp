@@ -514,6 +514,7 @@ void BeeBusProtocol::serviceTopics() {
     // Subscriptions held back for room. Ahead of the early return below, since
     // a node with no subscribers of its own may still owe these.
     size_t held = 0;
+    uint8_t absent = 0;
     while (isRingParticipant() && held < _deferredSubs.size() &&
            _operations.getPendingOpCount() < _operations.getPendingOps().capacity() / 2) {
         const uint32_t key = _deferredSubs[held];
@@ -523,7 +524,10 @@ void BeeBusProtocol::serviceTopics() {
         // drop the subscription for the one reason it was held — and passed
         // over rather than waited on, so one absent peer does not hold up the
         // subscriptions behind it.
-        if (!isMember(destNodeID)) {
+        // Asked about once: with a peer absent this walks every subscription to
+        // it on every loop(), some hundreds on a panel.
+        if (destNodeID == absent || !isMember(destNodeID)) {
+            absent = destNodeID;
             held++;
             continue;
         }

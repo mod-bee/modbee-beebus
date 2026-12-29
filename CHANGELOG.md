@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.1.12
+
+### Fixed
+
+- A node with many subscriptions to a peer that is not in the ring asked for
+  each of them on every `loop()` whether the peer is a member. With 190 of them
+  that was a third of the time of a small CPU core; now it is asked once.
+
 ## 0.1.11
 
 ### Fixed
