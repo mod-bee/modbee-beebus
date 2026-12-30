@@ -127,6 +127,42 @@ BB_TEST(topic_lists_replaced_on_running_node) {
     delete replacement;
 }
 
+// An operator panel subscribes to everything it shows, some hundreds of
+// topics. A program download to the running controller takes all of them down
+// and puts them back, and every one has to reach the panel again.
+BB_TEST(topic_lists_of_hundreds_replaced_on_running_node) {
+    SimNetwork net(115200);
+    BeeBusAPI& a = net.add(1);
+    BeeBusAPI& b = net.add(2);
+    REQUIRE(net.formRing());
+
+    const int count = 300;
+    static int32_t served[2][count], shown[count];
+    for (int i = 0; i < count; i++) {
+        served[0][i] = i + 1;
+        shown[i] = 0;
+        REQUIRE(a.addTopic((uint16_t)(1000 + i), &served[0][i]));
+        BeeBusBindTerms terms;
+        CHECK(b.bind(1, (uint16_t)(1000 + i), &shown[i], terms));
+    }
+    const auto all = [&](int plus) {
+        for (int i = 0; i < count; i++) {
+            if (shown[i] != i + plus) return false;
+        }
+        return true;
+    };
+    REQUIRE(net.runUntil([&]() { return all(1); }, 60000));
+
+    for (int i = 0; i < count; i++) REQUIRE(a.removeTopic((uint16_t)(1000 + i)));
+    for (int i = 0; i < count; i++) {
+        served[1][i] = i + 2;
+        REQUIRE(a.addTopic((uint16_t)(1000 + i), &served[1][i]));
+    }
+    CHECK(net.runUntil([&]() { return all(2); }, 60000));
+    for (int i = 0; i < count; i++) served[1][i] = i + 3;
+    CHECK(net.runUntil([&]() { return all(3); }, 60000));
+}
+
 namespace {
 
 struct Restart {

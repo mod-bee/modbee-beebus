@@ -377,7 +377,9 @@ private:
         uint8_t type;
     };
     BeeBusList<Parked> _parked;
-    static const size_t PARKED_MAX = 64;
+    // Enough for every topic of a large node: what does not fit is lost to its
+    // subscribers until they restart.
+    static const size_t PARKED_MAX = 2048;
     void freeChain(uint16_t head);
     void dropParkedSlots(uint8_t nodeID, uint16_t onlyId, bool anyId);
 

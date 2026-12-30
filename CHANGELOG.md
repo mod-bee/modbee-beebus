@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.1.16
+
+### Fixed
+
+- A node whose list of topics is replaced while it runs kept only 64 of the
+  subscriptions the others hold on it; the rest got no more values until the
+  subscriber restarted. All of them are kept now, up to 2048.
+
 ## 0.1.15
 
 ### Fixed
